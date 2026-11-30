@@ -178,32 +178,90 @@ async function nextLeadCode(client, locationId) {
   return `${prefix}${rows[0].last_number}`;
 }
 
+// export async function insert(data) {
+//   return withTransaction(async (client) => {
+//     const leadCode = await nextLeadCode(client, data.locationId);
+
+//     const { rows } = await client.query(
+//       `INSERT INTO leads
+//          (lead_code, brand_id, location_id, first_name, last_name, mobile, email,
+//           lead_type, source, event_date, event_time_slot, guests, kids, requirements, remarks,
+//           company_name, company_gstin, status, created_by, destination)
+//        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+//        RETURNING id`,
+//       [
+//         leadCode, data.brandId, data.locationId, data.firstName, data.lastName, data.mobile, data.email,
+//         data.leadType, data.source, data.eventDate, data.eventTimeSlot, data.guests, data.kids,
+//         data.requirements, data.remarks, data.companyName, data.companyGstin,
+//         data.status, data.createdBy, data.destination,
+//       ]
+//     );
+
+//     const id = rows[0].id;
+//     await addActivity(client, id, "created", `Lead ${leadCode} created from ${data.source}`, data.createdBy);
+//     // if (data.assignedTo) {
+//     //   await addActivity(client, id, "assigned", "Assigned to the sales team", data.createdBy);
+//     // }
+//     return id;
+//   }).then(findById);
+// }
+
+/** Inserts a lead inside the caller's transaction and returns its id. */
+export async function insertWith(client, data) {
+  const leadCode = await nextLeadCode(client, data.locationId);
+
+  const { rows } = await client.query(
+    `INSERT INTO leads
+       (lead_code, brand_id, location_id, first_name, last_name, mobile, email,
+        lead_type, source, event_date, event_time_slot, guests, kids, requirements, remarks,
+        company_name, company_gstin, status, created_by, destination)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+     RETURNING id`,
+    [
+      leadCode, data.brandId, data.locationId, data.firstName, data.lastName, data.mobile, data.email,
+      data.leadType, data.source, data.eventDate, data.eventTimeSlot, data.guests, data.kids,
+      data.requirements, data.remarks, data.companyName, data.companyGstin,
+      data.status, data.createdBy, data.destination,
+    ]
+  );
+
+  const id = rows[0].id;
+  await addActivity(client, id, "created", `Lead ${leadCode} created from ${data.source}`, data.createdBy);
+  return id;
+}
+
 export async function insert(data) {
+  return withTransaction((client) => insertWith(client, data)).then(findById);
+}
+
+/**
+ * Runs `work` in a transaction holding a lock on this email and mobile, so two
+ * submissions from the same person arriving together are handled one at a time.
+ */
+export async function withContactLock({ email, mobile }, work) {
   return withTransaction(async (client) => {
-    const leadCode = await nextLeadCode(client, data.locationId);
+    const keys = [email && `email:${email}`, mobile && `mobile:${mobile}`].filter(Boolean).sort();
+    for (const key of keys) {
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [key]);
+    }
+    return work(client);
+  });
+}
 
-    const { rows } = await client.query(
-      `INSERT INTO leads
-         (lead_code, brand_id, location_id, first_name, last_name, mobile, email,
-          lead_type, source, event_date, event_time_slot, guests, kids, requirements, remarks,
-          company_name, company_gstin, status, created_by, destination)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
-       RETURNING id`,
-      [
-        leadCode, data.brandId, data.locationId, data.firstName, data.lastName, data.mobile, data.email,
-        data.leadType, data.source, data.eventDate, data.eventTimeSlot, data.guests, data.kids,
-        data.requirements, data.remarks, data.companyName, data.companyGstin,
-        data.status, data.createdBy, data.destination,
-      ]
-    );
-
-    const id = rows[0].id;
-    await addActivity(client, id, "created", `Lead ${leadCode} created from ${data.source}`, data.createdBy);
-    // if (data.assignedTo) {
-    //   await addActivity(client, id, "assigned", "Assigned to the sales team", data.createdBy);
-    // }
-    return id;
-  }).then(findById);
+/** A lead for the same person at this location created in the last 30 sec: a double submission. */
+export async function findJustCreated(client, { locationId, email, mobile, withinMinutes = 30 }) {
+  if (!email && !mobile) return null;
+  const { rows } = await client.query(
+    `SELECT id FROM leads
+      WHERE location_id = $1
+        AND created_date > now() - make_interval(mins => $4)
+        AND (($2::text IS NOT NULL AND lower(trim(email)) = $2)
+          OR ($3::text IS NOT NULL AND right(regexp_replace(mobile, '\\D', '', 'g'), 10) = $3))
+      ORDER BY created_date DESC
+      LIMIT 1`,
+    [locationId, email, mobile, withinMinutes]
+  );
+  return rows[0]?.id || null;
 }
 
 export async function update(id, changes) {
