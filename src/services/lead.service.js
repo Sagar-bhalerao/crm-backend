@@ -42,6 +42,13 @@ export async function getById(id, user) {
   return lead;
 }
 
+const normalEmail = (e) => e?.trim().toLowerCase() || null;
+// +91 98200-12345 and 9820012345 are the same number
+const normalMobile = (m) => {
+  const digits = String(m || "").replace(/\D/g, "");
+  return digits.length >= 10 ? digits.slice(-10) : null;
+};
+
 /** Leads created in the CRM by a user, and by the website form. */
 export async function create(input, user = null) {
   const location = await locationRepo.findById(input.locationId);
@@ -60,13 +67,24 @@ export async function create(input, user = null) {
   const assignedTo = mayAssign && input.assignedTo ? input.assignedTo : null;
 
 
-  return leadRepo.insert({
-    ...input,
-    brandId: location.brandId,
-    assignedTo: null,
-    status: assignedTo ? "assigned" : "new",
-    createdBy: user?.id || null,
+    const contact = { email: normalEmail(input.email), mobile: normalMobile(input.mobile) };
+
+  // The same person submitting twice within a couple of minutes (a double click,
+  // a retry on a slow connection) gets the lead from the first submission
+  const outcome = await leadRepo.withContactLock(contact, async (client) => {
+    const existingId = await leadRepo.findJustCreated(client, { locationId: location.id, ...contact });
+    if (existingId) return { id: existingId, duplicate: true };
+
+    const id = await leadRepo.insertWith(client, {
+      ...input,
+      brandId: location.brandId,
+      status: assignedTo ? "assigned" : "new",
+      createdBy: user?.id || null,
+    });
+    return { id, duplicate: false };
   });
+
+  return { ...(await leadRepo.findById(outcome.id)), duplicate: outcome.duplicate };
 }
 
 export async function update(id, changes, user) {
