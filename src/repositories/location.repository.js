@@ -127,12 +127,12 @@ export async function remove(id) {
 }
 
 /** Active locations of active brands, with their brand, for choosing where a lead belongs. */
-export async function findUsable({ brandId = null, ids = null } = {}) {
+export async function findUsable({ brandIds = null, ids = null } = {}) {
   const params = [];
   const where = [`l.status = 1`, `CAST(b.status AS text) = '1'`];
-  if (brandId) {
-    params.push(brandId);
-    where.push(`l.brand_id = $${params.length}`);
+  if (brandIds?.length) {
+    params.push(brandIds);
+    where.push(`l.brand_id = ANY($${params.length}::int[])`);
   }
   if (ids) {
     params.push(ids);

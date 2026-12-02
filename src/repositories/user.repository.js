@@ -1,21 +1,6 @@
 import { query, withTransaction } from "../config/database.js";
-import { TABLES } from "../config/tables.js";
-import { parsePagination, parseSort } from "../utils/pagination.js";
+import { parsePagination } from "../utils/pagination.js";
 
-// const SORTABLE = ["u.first_name", "u.last_name", "u.email", "u.status", "u.created_date", "u.updated_date", "u.status", "u.location_id", "u.role_id", "u.password_hash", "u.last_login_date", "u.brand_id"];
-const SORTABLE = {
-  first_name: "u.first_name",
-  last_name: "u.last_name",
-  email: "u.email",
-  status: "u.status",
-  created_date: "u.created_date",
-  updated_date: "u.updated_date",
-  location_id: "u.location_id",
-  role_id: "u.role_id",
-  password_hash: "u.password_hash",
-  last_login_date: "u.last_login_date",
-  brand_id: "u.brand_id",
-}
 const toUser = (row) => ({
   id: row.id,
   firstName: row.first_name,
@@ -24,8 +9,11 @@ const toUser = (row) => ({
   email: row.email,
   mobile: row.mobile,
   status: Number(row.status),
+  // brandId is the first brand, kept for anything that still expects one
   brandId: row.brand_id,
-  brandName: row.brand_name,
+  brands: row.brands || [],
+  brandIds: (row.brands || []).map((b) => b.id),
+  brandName: (row.brands || []).map((b) => b.name).join(", ") || null,
   roleId: row.role_id,
   roleName: row.role_name,
   roleCode: row.role_code,
@@ -40,17 +28,21 @@ const toUser = (row) => ({
 const SELECT = () => `
   SELECT u.id, u.first_name, u.last_name, u.email, u.mobile, u.status,
          u.brand_id, u.role_id, u.location_id, u.created_date, u.updated_date, u.last_login_date,
-         r.name AS role_name, r.code AS role_code, b.brand_name AS brand_name,
+         r.name AS role_name, r.code AS role_code,
          COALESCE(
-           (SELECT json_agg(json_build_object('id', l.id, 'name', l.location_name) ORDER BY l.location_name)
+           (SELECT json_agg(json_build_object('id', b.id, 'name', b.brand_name) ORDER BY b.brand_name)
+              FROM user_brands ub
+              JOIN "brand" b ON b.id = ub.brand_id
+             WHERE ub.user_id = u.id), '[]') AS brands,
+         COALESCE(
+           (SELECT json_agg(json_build_object('id', l.id, 'name', l.location_name, 'brandId', l.brand_id) ORDER BY l.location_name)
               FROM user_locations ul
               JOIN "location" l ON l.id = ul.location_id
              WHERE ul.user_id = u.id), '[]') AS locations
     FROM users u
-    LEFT JOIN roles r ON r.id = u.role_id
-    LEFT JOIN "brand" b ON b.id = u.brand_id`;
+    LEFT JOIN roles r ON r.id = u.role_id`;
 
-export async function findAll({ search, status, roleId, brandId, locationId, roleCode, sort, page, pageSize }) {
+export async function findAll({ search, status, roleId, brandId, locationId, page, pageSize }) {
   const { offset, ...paging } = parsePagination({ page, pageSize });
   const where = [];
   const params = [];
@@ -60,7 +52,6 @@ export async function findAll({ search, status, roleId, brandId, locationId, rol
     where.push(`(u.first_name ILIKE $${params.length} OR u.last_name ILIKE $${params.length}
                  OR u.email ILIKE $${params.length} OR u.mobile ILIKE $${params.length})`);
   }
-
   if (status !== undefined) {
     params.push(status);
     where.push(`u.status = $${params.length}`);
@@ -71,33 +62,22 @@ export async function findAll({ search, status, roleId, brandId, locationId, rol
   }
   if (brandId) {
     params.push(brandId);
-    where.push(`u.brand_id = $${params.length}`);
+    where.push(`EXISTS (SELECT 1 FROM user_brands ub WHERE ub.user_id = u.id AND ub.brand_id = $${params.length})`);
   }
   if (locationId) {
     params.push(locationId);
     where.push(`EXISTS (SELECT 1 FROM user_locations ul
                          WHERE ul.user_id = u.id AND ul.location_id = $${params.length})`);
   }
-  if (roleCode) {
-    params.push(roleCode);
-    where.push(`r.id = $${params.length}`);
-  }
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
 
   const { rows: countRows } = await query(`SELECT count(*)::int AS total FROM users u ${whereSql}`, params);
-  
   const { rows } = await query(
     `${SELECT()} ${whereSql}
-    ORDER BY ${parseSort(sort, SORTABLE, "first_name")}
-    LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      ORDER BY u.first_name, u.id
+      LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
     [...params, paging.pageSize, offset]
   );
-  // const { rows } = await query(
-  //   `${SELECT()} ${whereSql}     
-  //   LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-  //   [...params, paging.pageSize, offset]
-  // );
-
 
   return { items: rows.map(toUser), total: countRows[0].total, ...paging };
 }
@@ -116,7 +96,7 @@ export async function findByEmail(email, excludeId = null) {
   return rows[0] || null;
 }
 
-/** Used by the login flow later; the only place the hash is read. */
+/** Used by the login flow; the only place the hash is read. */
 export async function findForLogin(email) {
   const { rows } = await query(
     `SELECT id, email, password_hash, status FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1`,
@@ -125,24 +105,46 @@ export async function findForLogin(email) {
   return rows[0] || null;
 }
 
-/** Checks the chosen locations exist and belong to the chosen brand. */
-export async function checkLocations(brandId, locationIds) {
-  if (!locationIds || locationIds.length === 0) return [];
+/** Brand ids from the list that do not exist. */
+export async function findMissingBrands(brandIds) {
+  if (!brandIds?.length) return [];
+  const { rows } = await query(`SELECT id FROM "brand" WHERE id = ANY($1::int[])`, [brandIds]);
+  return brandIds.filter((id) => !rows.some((r) => r.id === id));
+}
+
+/**
+ * Checks the chosen locations exist and each belongs to one of the chosen
+ * brands. Returns [missing ids, names of locations under another brand].
+ */
+export async function checkLocations(brandIds, locationIds) {
+  if (!locationIds?.length) return [[], []];
   const { rows } = await query(
     `SELECT id, location_name, brand_id FROM "location" WHERE id = ANY($1::int[])`,
     [locationIds]
   );
   const missing = locationIds.filter((id) => !rows.some((r) => r.id === id));
-  const wrongBrand = rows.filter((r) => r.brand_id !== brandId).map((r) => r.name);
+  const wrongBrand = rows.filter((r) => !brandIds.includes(r.brand_id)).map((r) => r.location_name);
   return [missing, wrongBrand];
+}
+
+async function saveBrands(client, userId, brandIds) {
+  await client.query(`DELETE FROM user_brands WHERE user_id = $1`, [userId]);
+  if (brandIds?.length) {
+    await client.query(
+      `INSERT INTO user_brands (user_id, brand_id) SELECT $1, unnest($2::int[]) ON CONFLICT DO NOTHING`,
+      [userId, brandIds]
+    );
+  }
+  // Keep the single brand column in step, as with location_id below
+  await client.query(`UPDATE users SET brand_id = $2 WHERE id = $1`, [userId, brandIds?.[0] ?? null]);
 }
 
 async function saveLocations(client, userId, locationIds) {
   await client.query(`DELETE FROM user_locations WHERE user_id = $1`, [userId]);
-  for (const locationId of locationIds || []) {
+  if (locationIds?.length) {
     await client.query(
-      `INSERT INTO user_locations (user_id, location_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-      [userId, locationId]
+      `INSERT INTO user_locations (user_id, location_id) SELECT $1, unnest($2::int[]) ON CONFLICT DO NOTHING`,
+      [userId, locationIds]
     );
   }
   // Keep the primary location on the user row in step with the list
@@ -152,10 +154,11 @@ async function saveLocations(client, userId, locationIds) {
 export async function insert(data) {
   const id = await withTransaction(async (client) => {
     const { rows } = await client.query(
-      `INSERT INTO users (brand_id, role_id, first_name, last_name, email, mobile, password_hash, status, created_date, updated_date)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now(), now()) RETURNING id`,
-      [data.brandId, data.roleId, data.firstName, data.lastName, data.email, data.mobile, data.passwordHash, data.status]
+      `INSERT INTO users (role_id, first_name, last_name, email, mobile, password_hash, status, created_date, updated_date)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now()) RETURNING id`,
+      [data.roleId, data.firstName, data.lastName, data.email, data.mobile, data.passwordHash, data.status]
     );
+    await saveBrands(client, rows[0].id, data.brandIds);
     await saveLocations(client, rows[0].id, data.locationIds);
     return rows[0].id;
   });
@@ -165,7 +168,7 @@ export async function insert(data) {
 export async function update(id, changes) {
   await withTransaction(async (client) => {
     const map = {
-      brandId: "brand_id", roleId: "role_id", firstName: "first_name", lastName: "last_name",
+      roleId: "role_id", firstName: "first_name", lastName: "last_name",
       email: "email", mobile: "mobile", status: "status", passwordHash: "password_hash",
     };
     const sets = [];
@@ -184,6 +187,7 @@ export async function update(id, changes) {
         params
       );
     }
+    if (changes.brandIds) await saveBrands(client, id, changes.brandIds);
     if (changes.locationIds) await saveLocations(client, id, changes.locationIds);
   });
   return findById(id);

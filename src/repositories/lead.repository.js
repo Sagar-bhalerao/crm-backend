@@ -106,9 +106,9 @@ export async function findAll({ search, status, locationId, brandId, leadType, a
     params.push(locationId);
     where.push(`l.location_id = $${params.length}`);
   }
-  if (brandId) {
-    params.push(brandId);
-    where.push(`l.brand_id = $${params.length}`);
+    if (scope.brandIds?.length) {
+    params.push(scope.brandIds);
+    parts.push(`l.brand_id = ANY($${params.length}::int[])`);
   }
   if (leadType) {
     params.push(leadType);

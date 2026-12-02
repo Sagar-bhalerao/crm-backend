@@ -12,6 +12,7 @@ import { leadRoutes, publicLeadRoutes } from "./lead.routes.js";
 import { rateCardRoutes } from "./rateCard.routes.js";
 import { quotationRoutes } from "./quotation.routes.js";
 import { invoiceRoutes } from "./invoice.routes.js";
+import { notificationRoutes } from "./notification.routes.js";
 
 /** Everything under /api/v1 */
 export const apiV1 = Router();
@@ -37,6 +38,7 @@ apiV1.use("/enquiries", publicLeadRoutes);
 apiV1.use("/rate-cards", rateCardRoutes);
 apiV1.use("/quotations", quotationRoutes);
 apiV1.use("/invoices", invoiceRoutes);
+apiV1.use("/notifications", notificationRoutes);
 
 
 
