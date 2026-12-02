@@ -22,11 +22,14 @@ async function checkRole(roleId) {
   return role;
 }
 
-async function checkLocations(brandId, locationIds) {
-  const [missing, wrongBrand] = await userRepo.checkLocations(brandId, locationIds);
-  if (missing?.length) throw ApiError.badRequest("One of the chosen locations does not exist.");
-  if (wrongBrand?.length) {
-    throw ApiError.badRequest(`${wrongBrand.join(", ")} does not belong to the chosen brand.`);
+async function checkBrandsAndLocations(brandIds = [], locationIds = []) {
+  const missing = await userRepo.findMissingBrands(brandIds);
+  if (missing.length) throw ApiError.badRequest("One of the chosen brands does not exist.");
+
+  const [missingLocations, wrongBrand] = await userRepo.checkLocations(brandIds, locationIds);
+  if (missingLocations.length) throw ApiError.badRequest("One of the chosen locations does not exist.");
+  if (wrongBrand.length) {
+    throw ApiError.badRequest(`${wrongBrand.join(", ")} is not under any of the chosen brands.`);
   }
 }
 
@@ -34,7 +37,7 @@ export async function create(input) {
   const clash = await userRepo.findByEmail(input.email);
   if (clash) throw ApiError.conflict(`${input.email} already has an account.`);
   await checkRole(input.roleId);
-  await checkLocations(input.brandId, input.locationIds);
+    await checkBrandsAndLocations(input.brandIds, input.locationIds);
 
   const { password, ...rest } = input;
   return userRepo.insert({ ...rest, passwordHash: await bcrypt.hash(password, 10) });
@@ -48,7 +51,9 @@ export async function update(id, changes) {
     if (clash) throw ApiError.conflict(`${changes.email} already has an account.`);
   }
   if (changes.roleId) await checkRole(changes.roleId);
-  if (changes.locationIds) await checkLocations(changes.brandId ?? user.brandId, changes.locationIds);
+    if (changes.brandIds || changes.locationIds) {
+    await checkBrandsAndLocations(changes.brandIds ?? user.brandIds, changes.locationIds ?? user.locationIds);
+  }
 
   return userRepo.update(id, changes);
 }
