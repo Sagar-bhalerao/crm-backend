@@ -42,10 +42,26 @@ const SELECT = () => `
     FROM users u
     LEFT JOIN roles r ON r.id = u.role_id`;
 
-export async function findAll({ search, status, roleId, brandId, locationId, page, pageSize }) {
+export async function findAll({ search, status, roleId, brandId, locationId, page, pageSize }, scope = null) {
   const { offset, ...paging } = parsePagination({ page, pageSize });
   const where = [];
   const params = [];
+
+  if (scope?.hiddenRoles?.length) {
+    params.push(scope.hiddenRoles);
+    where.push(`(u.role_id IS NULL OR u.role_id NOT IN (SELECT id FROM roles WHERE code = ANY($${params.length}::text[])))`);
+  }
+  if (scope?.excludeUserId) {
+    params.push(scope.excludeUserId);
+    where.push(`u.id <> $${params.length}`);
+  }
+  if (scope?.locationIds?.length) {
+    params.push(scope.locationIds);
+    where.push(`EXISTS (SELECT 1 FROM user_locations ul WHERE ul.user_id = u.id AND ul.location_id = ANY($${params.length}::int[]))`);
+  } else if (scope?.brandIds?.length) {
+    params.push(scope.brandIds);
+    where.push(`EXISTS (SELECT 1 FROM user_brands ub WHERE ub.user_id = u.id AND ub.brand_id = ANY($${params.length}::int[]))`);
+  }
 
   if (search) {
     params.push(`%${search}%`);

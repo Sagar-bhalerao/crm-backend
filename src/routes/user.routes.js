@@ -11,7 +11,7 @@ export const userRoutes = Router();
 
 userRoutes.get("/", requirePermission("user.view"), validate({ query: listUsersSchema }), userController.list);
 
-
+userRoutes.get("/options", requirePermission("user.view"), userController.options);
 userRoutes.get("/:id", requirePermission("user.view"), validate({ params: userIdParam }), userController.getOne);
 
 userRoutes.post("/", requirePermission("user.create"), validate({ body: createUserSchema }), userController.create);

@@ -26,6 +26,9 @@ export async function create(input) {
 
 export async function update(id, changes) {
   const role = await getById(id);
+    if (["super_admin", "admin"].includes(role.code) && actor.roleCode !== "super_admin") {
+    throw ApiError.forbidden(`Only a Super Admin can change the ${role.name} role.`);
+  }
 
   // Built-in roles keep their code, so code that looks them up keeps working.
   if (role.isSystem && changes.code && changes.code !== role.code) {
@@ -46,6 +49,9 @@ export async function update(id, changes) {
 
 export async function setStatus(id, status) {
   const role = await getById(id);
+    if (["super_admin", "admin"].includes(role.code) && actor.roleCode !== "super_admin") {
+    throw ApiError.forbidden(`Only a Super Admin can change the ${role.name} role.`);
+  }
   if (role.code === "super_admin" && status === 0) {
     throw ApiError.badRequest("Super Admin cannot be deactivated.");
   }
@@ -54,6 +60,9 @@ export async function setStatus(id, status) {
 
 export async function remove(id) {
   const role = await getById(id);
+    if (["super_admin", "admin"].includes(role.code) && actor.roleCode !== "super_admin") {
+    throw ApiError.forbidden(`Only a Super Admin can change the ${role.name} role.`);
+  }
   if (role.isSystem) throw ApiError.badRequest(`${role.name} is a built-in role and cannot be deleted.`);
 
   const users = await roleRepo.countUsers(id);

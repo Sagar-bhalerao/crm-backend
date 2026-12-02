@@ -71,17 +71,27 @@ const SELECT = () => `
  *   { assignedTo: 5 }              only their own
  */
 export function scopeClause(scope, params) {
-  if (!scope || scope.all) return null;
+  if (!scope) return null;
+  const parts = [];
 
-  if (scope.locationIds?.length) {
+  if (scope.brandIds?.length) {
+    params.push(scope.brandIds);
+    parts.push(`l.brand_id = ANY($${params.length}::int[])`);
+  }
+
+  if (scope.all) {
+    // no narrowing beyond the brands
+  } else if (scope.locationIds?.length) {
     params.push(scope.locationIds);
-    return `l.location_id = ANY($${params.length}::int[])`;
-  }
-  if (scope.assignedTo) {
+    parts.push(`l.location_id = ANY($${params.length}::int[])`);
+  } else if (scope.assignedTo) {
     params.push(scope.assignedTo);
-    return `l.assigned_to = $${params.length}`;
+    parts.push(`l.assigned_to = $${params.length}`);
+  } else {
+    return "1 = 0"; // no scope means no leads, never all of them
   }
-  return "1 = 0"; // no scope means no leads, never all of them
+
+  return parts.length ? parts.join(" AND ") : null;
 }
 
 export async function findAll({ search, status, locationId, brandId, leadType, assignedTo, assigned, fromDate, toDate, sort, page, pageSize }, scope) {
@@ -106,9 +116,9 @@ export async function findAll({ search, status, locationId, brandId, leadType, a
     params.push(locationId);
     where.push(`l.location_id = $${params.length}`);
   }
-    if (scope.brandIds?.length) {
-    params.push(scope.brandIds);
-    parts.push(`l.brand_id = ANY($${params.length}::int[])`);
+  if (brandId) {
+    params.push(brandId);
+    where.push(`l.brand_id = $${params.length}`);
   }
   if (leadType) {
     params.push(leadType);
@@ -249,17 +259,17 @@ export async function withContactLock({ email, mobile }, work) {
 }
 
 /** A lead for the same person at this location created in the last 30 sec: a double submission. */
-export async function findJustCreated(client, { locationId, email, mobile, withinMinutes = 30 }) {
+export async function findJustCreated(client, { locationId, email, mobile, withinSeconds = 30 }) {
   if (!email && !mobile) return null;
   const { rows } = await client.query(
     `SELECT id FROM leads
       WHERE location_id = $1
-        AND created_date > now() - make_interval(mins => $4)
+        AND created_date > now() - make_interval(secs => $4)
         AND (($2::text IS NOT NULL AND lower(trim(email)) = $2)
           OR ($3::text IS NOT NULL AND right(regexp_replace(mobile, '\\D', '', 'g'), 10) = $3))
       ORDER BY created_date DESC
       LIMIT 1`,
-    [locationId, email, mobile, withinMinutes]
+    [locationId, email, mobile, withinSeconds]
   );
   return rows[0]?.id || null;
 }
