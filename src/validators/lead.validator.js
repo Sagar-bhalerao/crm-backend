@@ -36,6 +36,7 @@ export const createLeadSchema = z.object({
   source: z.enum(LEAD_SOURCES).default("phone"),
   // destination is optional like theme park or water park if blank send emty string to db 
   destination : z.string().trim().max(100).optional().or(z.literal("")).transform((v) => v || null),
+  city: optionalText(100, "City"),
   eventDate: optionalDate,
   eventTimeSlot: optionalText(40, "Time slot"),
   guests: optionalNumber,

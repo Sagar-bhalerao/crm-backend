@@ -36,6 +36,8 @@ const toLead = (row) => ({
   remarks: row.remarks,
   companyName: row.company_name,
   companyGstin: row.company_gstin,
+  destination: row.destination,
+  city: row.city,
 
   assignedTo: row.assigned_to,
   assignedToName: row.assigned_to_name,
@@ -224,14 +226,14 @@ export async function insertWith(client, data) {
     `INSERT INTO leads
        (lead_code, brand_id, location_id, first_name, last_name, mobile, email,
         lead_type, source, event_date, event_time_slot, guests, kids, requirements, remarks,
-        company_name, company_gstin, status, created_by, destination)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+        company_name, company_gstin, status, created_by, destination, city)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20, $21)
      RETURNING id`,
     [
       leadCode, data.brandId, data.locationId, data.firstName, data.lastName, data.mobile, data.email,
       data.leadType, data.source, data.eventDate, data.eventTimeSlot, data.guests, data.kids,
       data.requirements, data.remarks, data.companyName, data.companyGstin,
-      data.status, data.createdBy, data.destination,
+      data.status, data.createdBy, data.destination, data.city,
     ]
   );
 
@@ -279,7 +281,7 @@ export async function update(id, changes) {
     firstName: "first_name", lastName: "last_name", mobile: "mobile", email: "email",
     leadType: "lead_type", eventDate: "event_date", eventTimeSlot: "event_time_slot",
     guests: "guests", kids: "kids", requirements: "requirements", remarks: "remarks",
-    companyName: "company_name", companyGstin: "company_gstin",
+    companyName: "company_name", companyGstin: "company_gstin", city: "city",
     locationId: "location_id", brandId: "brand_id",
     assignedTo: "assigned_to", assignedAt: "assigned_at",
     status: "status", lostReason: "lost_reason",
