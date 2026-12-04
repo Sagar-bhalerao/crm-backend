@@ -246,7 +246,7 @@ export async function getSalePocsBylocation(locationId) {
       FROM users u
       LEFT JOIN roles r ON r.id = u.role_id
       LEFT JOIN "brand" b ON b.id = u.brand_id  
-    WHERE u.role_id = (SELECT id FROM roles WHERE code = 'poc_user' LIMIT 1)
+    WHERE u.role_id = (SELECT id FROM roles WHERE code = 'sale_person' LIMIT 1)
       AND EXISTS (SELECT 1 FROM user_locations ul WHERE ul.user_id = u.id AND ul.location_id = $1)`,
     [locationId]
   );
