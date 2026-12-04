@@ -235,7 +235,7 @@ export async function touchLastLogin(id) {
 
 export async function getSalePocsBylocation(locationId) {
   const { rows } = await query(
-    `SELECT u.id, u.first_name, u.last_name, u.email, u.mobile, u.status,
+     `SELECT u.id, u.first_name, u.last_name, u.email, u.mobile, u.status,
             u.brand_id, u.role_id, u.location_id, u.created_date, u.updated_date, u.last_login_date,
             r.name AS role_name, r.code AS role_code, b.brand_name AS brand_name,
             COALESCE(
@@ -246,9 +246,23 @@ export async function getSalePocsBylocation(locationId) {
       FROM users u
       LEFT JOIN roles r ON r.id = u.role_id
       LEFT JOIN "brand" b ON b.id = u.brand_id  
-    WHERE u.role_id = (SELECT id FROM roles WHERE code = 'sale_person' LIMIT 1)
+    WHERE r.code IN ('sale_person','cct_head')
       AND EXISTS (SELECT 1 FROM user_locations ul WHERE ul.user_id = u.id AND ul.location_id = $1)`,
     [locationId]
+    // `SELECT u.id, u.first_name, u.last_name, u.email, u.mobile, u.status,
+    //         u.brand_id, u.role_id, u.location_id, u.created_date, u.updated_date, u.last_login_date,
+    //         r.name AS role_name, r.code AS role_code, b.brand_name AS brand_name,
+    //         COALESCE(
+    //           (SELECT json_agg(json_build_object('id', l.id, 'name', l.location_name) ORDER BY l.location_name)
+    //               FROM user_locations ul
+    //               JOIN "location" l ON l.id = ul.location_id
+    //               WHERE ul.user_id = u.id), '[]') AS locations
+    //   FROM users u
+    //   LEFT JOIN roles r ON r.id = u.role_id
+    //   LEFT JOIN "brand" b ON b.id = u.brand_id  
+    // WHERE u.role_id = (SELECT id FROM roles WHERE code IN ('sale_person','cct_head'))
+    //   AND EXISTS (SELECT 1 FROM user_locations ul WHERE ul.user_id = u.id AND ul.location_id = $1)`,
+    // [locationId]
   );
   
   return {items: rows.map(toUser)};
