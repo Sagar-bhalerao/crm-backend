@@ -9,6 +9,7 @@ export const MESSAGE_TYPES = [
   { key: "booking_confirmation", label: "Booking confirmed", hint: "Sent once the booking is finalized." },
   { key: "follow_up", label: "Follow-up reminder", hint: "Optional nudge while a lead is open." },
   { key: "event_reminder", label: "Event reminder", hint: "Sent a day or two before the event." },
+  { key: "lead_assigned", label: "Lead assigned (to staff)" },
 ];
 
 export const MESSAGE_TYPE_KEYS = MESSAGE_TYPES.map((t) => t.key);
