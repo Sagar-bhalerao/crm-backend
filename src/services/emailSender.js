@@ -77,3 +77,31 @@ async function log(leadId, { messageType, recipient, subject, body, status, prov
     ]
   );
 }
+
+/**
+ * Sends an internal email (to staff, not the customer) through the brand's
+ * SMTP account. Not logged to lead_messages, which is the customer's thread.
+ */
+export async function sendStaffEmail({ brandId, locationId, to, subject, html }) {
+  const config = await messagingRepo.resolveEmailConfig(brandId, locationId);
+  if (!config) throw new Error("No email account is configured for this brand");
+
+  const transport = nodemailer.createTransport({
+    host: config.smtpHost,
+    port: config.smtpPort,
+    secure: config.smtpSecure === 1,
+    auth: { user: config.smtpUsername, pass: config.smtpPassword },
+    connectionTimeout: 15000,
+  });
+
+  try {
+    await transport.sendMail({
+      from: config.fromName ? `"${config.fromName}" <${config.fromEmail}>` : config.fromEmail,
+      to,
+      subject,
+      html,
+    });
+  } finally {
+    transport.close();
+  }
+}

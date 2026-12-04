@@ -4,6 +4,7 @@ import * as locationRepo from "../repositories/location.repository.js";
 import { ApiError } from "../utils/ApiError.js";
 import * as invoiceRepo from "../repositories/invoice.repository.js";
 import { notify } from "./notification.service.js";
+import { alertAssignee } from "./assignmentAlert.js";
 /**
  * What this user is allowed to see, from their permissions:
  *   lead.view.all      every lead
@@ -11,7 +12,7 @@ import { notify } from "./notification.service.js";
  *   lead.view          only the ones assigned to them
  */
 export function scopeFor(user) {
-   const has = (p) => user.permissions.includes(p);
+  const has = (p) => user.permissions.includes(p);
   // Users tied to brands see only those brands; Super Admin and users with no brand see all
   const brandIds = user.roleCode === "super_admin" || !user.brandIds?.length ? null : user.brandIds;
 
@@ -178,6 +179,11 @@ export async function assign(id, assignedTo, user) {
     });
   }
 
+  // Email and WhatsApp can take a few seconds; the assignment doesn't wait for them
+  if (newOwner !== user.id) {
+    alertAssignee({ lead: updated, assigneeId: newOwner, assignedBy: user })
+      .catch((err) => console.error("Assignment alert failed:", err.message));
+  }
   return updated;
 }
 
