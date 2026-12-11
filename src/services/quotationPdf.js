@@ -16,18 +16,48 @@ function buildHtml(quotation, context) {
     .filter(Boolean)
     .join(", ");
 
+
+  // Puppeteer fetches the logo itself, so it has to be a full web address. A
+  // relative path, or a logo that fails to load, falls back to the brand name.
+  const logoUrl = /^(https?:|data:image\/)/i.test(context.brand_logo_url || "") ? context.brand_logo_url : null;
+  const brandMark = logoUrl
+    ? `<img class="logo" src="${escape(logoUrl)}" alt="${escape(context.brand_name)}"
+         onerror="this.style.display='none'; this.nextElementSibling.style.display='block'">
+       <div class="brand" style="display:none">${escape(context.brand_name)}</div>`
+    : `<div class="brand">${escape(context.brand_name)}</div>`;
+  // Quotations saved before GST went per line have one rate for everything
+  const gstOf = (item) => item.gstPercent ?? quotation.taxRate;
+
   const rows = quotation.items
-    .map(
-      (item, i) => `
+    .map((item, i) => {
+      const discounts = [item.discountPercent, item.additionalDiscountPercent]
+        .filter((d) => d > 0)
+        .map((d) => `${d}%`)
+        .join(" + ");
+      const atMinimum = item.quantity != null && item.qty > item.quantity;
+
+      return `
       <tr>
         <td class="num">${i + 1}</td>
-        <td>${escape(item.description)}</td>
-        <td class="right">${item.qty}</td>
+        <td>
+          ${item.businessUnit ? `<div class="sub">${escape(item.businessUnit)}</div>` : ""}
+          ${escape(item.productName || item.description)}
+        </td>
+        <td class="right">${money(item.basePrice ?? item.rate)}</td>
+        <td class="right">${discounts || "—"}</td>
         <td class="right">${money(item.rate)}</td>
+        <td class="right">${item.qty}${atMinimum ? `<div class="sub">Min. guarantee</div>` : ""}</td>
+        <td class="right">${gstOf(item)}%</td>
         <td class="right">${money(item.amount)}</td>
-      </tr>`
-    )
+      </tr>`;
+    })
     .join("");
+
+  // GST is split equally between CGST and SGST; name the rate only when every line shares it
+  const rates = [...new Set(quotation.items.map(gstOf))];
+  const half = rates.length === 1 ? ` (${rates[0] / 2}%)` : "";
+  const cgst = Math.round(quotation.taxAmount * 50) / 100;
+  const sgst = Math.round((quotation.taxAmount - cgst) * 100) / 100;
 
   return `<!doctype html>
 <html>
@@ -41,6 +71,7 @@ function buildHtml(quotation, context) {
   }
   .header { display: flex; justify-content: space-between; border-bottom: 2px solid #111827; padding-bottom: 14px; }
   .brand { font-size: 20px; font-weight: 700; color: #111827; }
+    .logo { display: block; max-height: 52px; max-width: 200px; object-fit: contain; margin-bottom: 6px; }
   .venue { margin-top: 4px; color: #6b7280; font-size: 11px; line-height: 1.5; }
   .doc { text-align: right; }
   .doc h1 { font-size: 16px; margin: 0 0 4px; letter-spacing: 0.04em; text-transform: uppercase; }
@@ -55,7 +86,9 @@ function buildHtml(quotation, context) {
   table { width: 100%; border-collapse: collapse; margin-top: 8px; }
   th { background: #f3f4f6; text-align: left; padding: 8px 10px; font-size: 10px;
        text-transform: uppercase; letter-spacing: 0.04em; color: #4b5563; }
-  td { padding: 9px 10px; border-bottom: 1px solid #e5e7eb; }
+    td { padding: 8px 8px; border-bottom: 1px solid #e5e7eb; vertical-align: top; font-size: 11px; }
+  th { padding: 8px 8px; }
+  .sub { color: #6b7280; font-size: 9.5px; margin-top: 1px; }
   .right { text-align: right; }
   .num { width: 28px; color: #9ca3af; }
 
@@ -72,7 +105,7 @@ function buildHtml(quotation, context) {
 <body>
   <div class="header">
     <div>
-      <div class="brand">${escape(context.brand_name)}</div>
+            ${brandMark}
       <div class="venue">
         ${escape(context.location_name)}${venue ? `<br>${escape(venue)}` : ""}
         ${context.location_phone ? `<br>${escape(context.location_phone)}` : ""}
@@ -106,8 +139,9 @@ function buildHtml(quotation, context) {
   <table>
     <thead>
       <tr>
-        <th class="num">#</th><th>Description</th>
-        <th class="right">Qty</th><th class="right">Rate</th><th class="right">Amount</th>
+                <th class="num">#</th><th>Item</th>
+        <th class="right">Base price</th><th class="right">Discount</th><th class="right">Offer price</th>
+        <th class="right">Qty</th><th class="right">GST</th><th class="right">Taxable value</th>
       </tr>
     </thead>
     <tbody>${rows}</tbody>
@@ -118,7 +152,8 @@ function buildHtml(quotation, context) {
         ${quotation.discountAmount > 0
       ? `<div><span>Discount${quotation.discountType === "percentage" ? ` (${quotation.discount}%)` : ""}</span><span>− ${money(quotation.discountAmount)}</span></div>`
       : ""}
-    <div><span>GST (${quotation.taxRate}%)</span><span>${money(quotation.taxAmount)}</span></div>
+        <div><span>CGST${half}</span><span>${money(cgst)}</span></div>
+    <div><span>SGST${half}</span><span>${money(sgst)}</span></div>
     <div class="grand"><span>Total</span><span>${money(quotation.total)}</span></div>
   </div>
 

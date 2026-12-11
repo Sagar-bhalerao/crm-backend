@@ -229,3 +229,5 @@ export async function getSummary(user) {
     byStatus: Object.fromEntries(LEAD_STATUSES.map((s) => [s.key, byStatus[s.key] || 0])),
   };
 }
+
+export const leadTypesFor = (user) => leadRepo.findLeadTypes(scopeFor(user));

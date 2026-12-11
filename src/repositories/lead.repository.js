@@ -122,9 +122,9 @@ export async function findAll({ search, status, locationId, brandId, leadType, a
     params.push(brandId);
     where.push(`l.brand_id = $${params.length}`);
   }
-  if (leadType) {
+    if (leadType) {
     params.push(leadType);
-    where.push(`l.lead_type = $${params.length}`);
+    where.push(`lower(trim(l.lead_type)) = lower(trim($${params.length}))`);
   }
   if (assignedTo) {
     params.push(assignedTo);
@@ -467,5 +467,23 @@ export async function findLeastBusyPoc(locationId) {
     [locationId]
   );
   return rows[0]?.id || null;
+}
+
+/** Every lead type in use among the leads this user can see, most used first, for the filter. */
+export async function findLeadTypes(scope) {
+  const params = [];
+  const where = [`l.lead_type IS NOT NULL`, `trim(l.lead_type) <> ''`];
+  const scoped = scopeClause(scope, params);
+  if (scoped) where.push(scoped);
+
+  const { rows } = await query(
+    `SELECT min(trim(l.lead_type)) AS type, count(*)::int AS total
+       FROM leads l
+      WHERE ${where.join(" AND ")}
+      GROUP BY lower(trim(l.lead_type))
+      ORDER BY total DESC, type`,
+    params
+  );
+  return rows.map((r) => ({ value: r.type, count: r.total }));
 }
 

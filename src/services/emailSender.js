@@ -7,17 +7,46 @@ import { readFile } from "../utils/storage.js";
  * Sends one email for a lead and records the attempt, successful or not,
  * so the lead's Messages tab shows what actually went out.
  */
-export async function sendLeadEmail(lead, { messageType, subject, body, attachments = [], userId = null }) {
+// Replaces sendLeadEmail and log in backend/src/services/emailSender.js.
+// Leave the imports at the top and sendStaffEmail as they are.
+
+// Attachments can now be images and uploads, not only PDFs
+const CONTENT_TYPES = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
+const contentTypeFor = (filename) =>
+  CONTENT_TYPES[String(filename).split(".").pop().toLowerCase()] || "application/octet-stream";
+
+/**
+ * Sends one email for a lead and records the attempt, successful or not,
+ * so the lead's Messages tab shows what actually went out.
+ *
+ * `to` defaults to the lead's own address. `quotationId`, `cc`, `bcc` and the
+ * attachment list are recorded so a quotation's email history is complete.
+ */
+export async function sendLeadEmail(
+  lead,
+  { messageType, to, cc = [], bcc = [], subject, body, attachments = [], userId = null, quotationId = null }
+) {
+  const recipients = to?.length ? [].concat(to) : lead.email ? [lead.email] : [];
+  const record = {
+    messageType,
+    recipient: recipients.join(", "),
+    cc: cc.join(", ") || null,
+    bcc: bcc.join(", ") || null,
+    subject,
+    body,
+    userId,
+    quotationId,
+    attachments: attachments.map(({ filename, source = null, size = null }) => ({ filename, source, size })),
+  };
+
   const config = await messagingRepo.resolveEmailConfig(lead.brandId, lead.locationId);
 
   if (!config) {
-    await log(lead.id, { messageType, recipient: lead.email, subject, body, status: "failed",
-      error: "No email account is configured for this brand or location.", userId });
+    await log(lead.id, { ...record, status: "failed", error: "No email account is configured for this brand or location." });
     throw new Error("No email account is configured. Add one under Configuration → Email.");
   }
-  if (!lead.email) {
-    await log(lead.id, { messageType, recipient: "", subject, body, status: "failed",
-      error: "The customer has no email address.", userId });
+  if (!recipients.length) {
+    await log(lead.id, { ...record, status: "failed", error: "The customer has no email address." });
     throw new Error("This customer has no email address.");
   }
 
@@ -32,7 +61,7 @@ export async function sendLeadEmail(lead, { messageType, subject, body, attachme
   // Files are read from storage here, so callers only pass paths
   const files = [];
   for (const a of attachments) {
-    files.push({ filename: a.filename, content: await readFile(a.path), contentType: "application/pdf" });
+    files.push({ filename: a.filename, content: await readFile(a.path), contentType: a.contentType || contentTypeFor(a.filename) });
   }
 
   try {
@@ -43,22 +72,18 @@ export async function sendLeadEmail(lead, { messageType, subject, body, attachme
           ? `"${config.replyToName}" <${config.replyToEmail}>`
           : config.replyToEmail
         : undefined,
-      to: lead.email,
+      to: recipients,
+      cc: cc.length ? cc : undefined,
+      bcc: bcc.length ? bcc : undefined,
       subject,
       html: body,
       attachments: files,
     });
 
-    await log(lead.id, {
-      messageType, recipient: lead.email, subject, body,
-      status: "sent", providerRef: info.messageId, userId,
-    });
-    return { sent: true, to: lead.email };
+    await log(lead.id, { ...record, status: "sent", providerRef: info.messageId });
+    return { sent: true, to: recipients };
   } catch (err) {
-    await log(lead.id, {
-      messageType, recipient: lead.email, subject, body,
-      status: "failed", error: err.message, userId,
-    });
+    await log(lead.id, { ...record, status: "failed", error: err.message });
     throw new Error(`Email failed: ${err.message}`);
   } finally {
     transport.close();
@@ -66,17 +91,22 @@ export async function sendLeadEmail(lead, { messageType, subject, body, attachme
 }
 
 /** One row per attempt in lead_messages. */
-async function log(leadId, { messageType, recipient, subject, body, status, providerRef = null, error = null, userId }) {
+async function log(
+  leadId,
+  { messageType, recipient, cc = null, bcc = null, subject, body, status, providerRef = null, error = null, userId, quotationId = null, attachments = [] }
+) {
   await query(
     `INSERT INTO lead_messages
-       (lead_id, channel, message_type, recipient, subject, body, status, provider_ref, error_message, sent_at, created_by)
-     VALUES ($1, 'email', $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+       (lead_id, channel, message_type, recipient, cc, bcc, subject, body, status, provider_ref, error_message,
+        sent_at, created_by, quotation_id, attachments)
+     VALUES ($1, 'email', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
     [
-      leadId, messageType, recipient || "", subject, body, status, providerRef, error,
-      status === "sent" ? new Date() : null, userId,
+      leadId, messageType, recipient || "", cc, bcc, subject, body, status, providerRef, error,
+      status === "sent" ? new Date() : null, userId, quotationId, JSON.stringify(attachments),
     ]
   );
 }
+
 
 /**
  * Sends an internal email (to staff, not the customer) through the brand's

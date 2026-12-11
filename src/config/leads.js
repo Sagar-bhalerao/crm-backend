@@ -18,6 +18,15 @@ export const LEAD_TYPES = [
   { key: "birthday_party", label: "Birthday party" },
   { key: "party_booking", label: "Party booking" },
   { key: "corporate_event", label: "Corporate event" },
+  { key: "general_enquiry", label: "General enquiry" },
+  { key: "school_enquiry", label: "School enquiry" },
+  { key: "social_group_enquiry", label: "Social group enquiry" },
+  { key: "wedding_enquiry", label: "Wedding enquiry" },
+  { key: "partership_enquiry", label: "Partnership enquiry" },
+  { key: "influencer_enquiry", label: "Influencer enquiry" },
+  { key: "corporate_enquiry", label: "Corporate enquiry" },
+
+
 ];
 
 export const LEAD_TYPE_KEYS = LEAD_TYPES.map((t) => t.key);
