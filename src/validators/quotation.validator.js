@@ -7,13 +7,21 @@ const item = z.object({
   rate: z.coerce.number().min(0, "Rate cannot be negative").max(10000000),
 });
 
+const quotationItemSchema = z.object({
+  businessUnit: z.string().trim().max(100).nullish(),
+  productName: z.string().trim().min(1, "Enter a product.").max(255),
+  sku: z.string().trim().max(100).nullish(),
+  basePrice: z.coerce.number().positive("Enter the base price."),
+  discountPercent: z.coerce.number().min(0).max(100).default(0),
+  additionalDiscountPercent: z.coerce.number().min(0).max(100).default(0),
+  quantity: z.coerce.number().positive("Enter a quantity."),
+  minimumGuarantee: z.coerce.number().min(0).nullish(),
+  gstPercent: z.coerce.number().min(0).max(100),
+});
 export const createQuotationSchema = z.object({
-  items: z.array(item).min(1, "Add at least one item").max(50),
-  discount: z.coerce.number().min(0).max(10000000).default(0),
-  taxRate: z.coerce.number().min(0).max(100).default(18),
+  items: z.array(quotationItemSchema).min(1, "Add at least one item."), 
   validUntil: z.preprocess((v) => (v === "" || v === undefined ? null : v), z.coerce.date().nullable()),
-  notes: optionalText(2000, "Notes"),
-  discountType: z.enum(["rupees", "percentage"], { message: "Choose a discount type" }).default("rupees"),
+  notes: optionalText(2000, "Notes"),  
 });
 
 export const quotationStatusSchema = z.object({

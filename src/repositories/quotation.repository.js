@@ -3,12 +3,28 @@ import { parsePagination, parseSort } from "../utils/pagination.js";
 import { scopeClause } from "./lead.repository.js";
 
 
+const numOrNull = (v) => (v === null || v === undefined ? null : Number(v));
+
+// Rows saved before the breakdown existed have only description, qty, rate
+// and amount, so the breakdown fields come back null for them
 const toItem = (row) => ({
   id: row.id,
   description: row.description,
-  qty: Number(row.qty),
-  rate: Number(row.rate),
-  amount: Number(row.amount),
+  businessUnit: row.business_unit,
+  productName: row.product_name,
+  sku: row.sku,
+  basePrice: numOrNull(row.base_price),
+  discountPercent: Number(row.discount_percent || 0),
+  additionalDiscountPercent: Number(row.additional_discount_percent || 0),
+  discountAmount: Number(row.discount_amount || 0),
+  quantity: numOrNull(row.quantity),
+  minimumGuarantee: numOrNull(row.minimum_guarantee),
+  qty: Number(row.qty), // billed quantity
+  rate: Number(row.rate), // offer price per unit
+  gstPercent: numOrNull(row.gst_percent),
+  gstAmount: Number(row.gst_amount || 0),
+  totalDiscount: Number(row.total_discount || 0),
+  amount: Number(row.amount), // before GST
   sortOrder: row.sort_order,
 });
 
@@ -144,25 +160,44 @@ export async function findCurrent(leadId) {
   return rows[0] ? findById(rows[0].id) : null;
 }
 
-/** Totals are worked out here, never trusted from the browser. */
+const pct = (v) => Math.min(100, Math.max(0, Number(v) || 0));
+
 /**
- * Totals are worked out here, never trusted from the browser.
- * A percentage discount is taken off the subtotal; rupees is a flat amount.
+ * One line, worked out the same way as the quotation builder, so the saved
+ * figures match what the salesperson saw:
+ *   offer price = base less the discount, then the additional discount
+ *   billed qty  = quantity, or the minimum guarantee if that is higher
+ *   amount      = offer price × billed qty, before GST
  */
-export function calculate(items, discount, discountType, taxRate) {
-  const subtotal = items.reduce((sum, i) => sum + Number(i.qty) * Number(i.rate), 0);
-
-  const value = Number(discount || 0);
-  const discountAmount = discountType === "percentage" ? (subtotal * value) / 100 : value;
-
-  const afterDiscount = Math.max(0, subtotal - discountAmount);
-  const taxAmount = (afterDiscount * Number(taxRate || 0)) / 100;
+function priceItem(item) {
+  const base = Number(item.basePrice);
+  const offer = base * (1 - pct(item.discountPercent) / 100) * (1 - pct(item.additionalDiscountPercent) / 100);
+  const billedQty = Math.max(Number(item.quantity), Number(item.minimumGuarantee) || 0);
+  const amount = round(offer * billedQty);
 
   return {
-    subtotal: round(subtotal),
-    discountAmount: round(discountAmount),
-    taxAmount: round(taxAmount),
-    total: round(afterDiscount + taxAmount),
+    ...item,
+    description: [item.businessUnit, item.productName].filter(Boolean).join(" – "),
+    discountAmount: round(base - offer),
+    rate: round(offer),
+    qty: billedQty,
+    amount,
+    totalDiscount: round((base - offer) * billedQty),
+    gstAmount: round((amount * pct(item.gstPercent)) / 100),
+  };
+}
+
+/** Totals are worked out here, never trusted from the browser. GST is charged per line. */
+export function calculate(lines) {
+  const subtotal = round(lines.reduce((sum, l) => sum + l.amount, 0));
+  const taxAmount = round(lines.reduce((sum, l) => sum + l.gstAmount, 0));
+  return {
+    subtotal,
+    taxAmount,
+    total: round(subtotal + taxAmount),
+    // The single rate that gives the same GST, for screens and the proforma
+    // invoice, which still work with one rate per document
+    taxRate: subtotal > 0 ? round((taxAmount / subtotal) * 100) : 0,
   };
 }
 
@@ -195,26 +230,36 @@ export async function insertVersion(leadId, data, userId) {
       [leadId]
     );
 
-    const totals = calculate(data.items, data.discount, data.discountType, data.taxRate);
+        const lines = data.items.map(priceItem);
+    const totals = calculate(lines);
 
+    // Discounts now sit on each line, so the quotation-wide discount is always zero
     const { rows } = await client.query(
       `INSERT INTO quotations
          (lead_id, quotation_code, version, subtotal, discount, discount_type, tax_rate, tax_amount, total,
           valid_until, notes, status, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'draft',$12) RETURNING id`,
+       VALUES ($1,$2,$3,$4,0,'rupees',$5,$6,$7,$8,$9,'draft',$10) RETURNING id`,
       [
-        leadId, code, version, totals.subtotal, data.discount || 0, data.discountType || "rupees",
-        data.taxRate, totals.taxAmount, totals.total, data.validUntil, data.notes, userId,
+        leadId, code, version, totals.subtotal, totals.taxRate, totals.taxAmount, totals.total,
+        data.validUntil, data.notes, userId,
       ]
     );
 
     const quotationId = rows[0].id;
 
-    for (const [index, item] of data.items.entries()) {
+    for (const [index, line] of lines.entries()) {
       await client.query(
-        `INSERT INTO quotation_items (quotation_id, description, qty, rate, amount, sort_order)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
-        [quotationId, item.description, item.qty, item.rate, round(item.qty * item.rate), index]
+        `INSERT INTO quotation_items
+           (quotation_id, sort_order, description, business_unit, product_name, sku,
+            base_price, discount_percent, additional_discount_percent, discount_amount,
+            quantity, minimum_guarantee, qty, rate, gst_percent, gst_amount, total_discount, amount)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+        [
+          quotationId, index, line.description, line.businessUnit || null, line.productName, line.sku || null,
+          line.basePrice, pct(line.discountPercent), pct(line.additionalDiscountPercent), line.discountAmount,
+          line.quantity, line.minimumGuarantee || null, line.qty, line.rate, pct(line.gstPercent), line.gstAmount,
+          line.totalDiscount, line.amount,
+        ]
       );
     }
 
@@ -252,7 +297,7 @@ export async function setStatus(id, status) {
 /** Details the PDF needs that do not live on the quotation itself. */
 export async function findContext(leadId) {
   const { rows } = await query(
-    `SELECT l.*, b.brand_name AS brand_name, b.code AS brand_code,
+        `SELECT l.*, b.brand_name AS brand_name, b.code AS brand_code, b.logo_url AS brand_logo_url,
             loc.location_name AS location_name, loc.address AS location_address,
             loc.city AS location_city, loc.state AS location_state,
             loc.contact_number AS location_phone, loc.email AS location_email,

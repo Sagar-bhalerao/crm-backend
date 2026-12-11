@@ -16,6 +16,7 @@ export const options = asyncHandler(async (req, res) => {
       followupChannels: FOLLOWUP_CHANNELS,
       followupOutcomes: FOLLOWUP_OUTCOMES,
       locations: await leadService.usableLocations(req.user),
+      leadTypes: await leadService.leadTypesFor(req.user),
     },
     "Options loaded"
   );
@@ -35,7 +36,7 @@ export const getOne = asyncHandler(async (req, res) => {
 });
 
 export const create = asyncHandler(async (req, res) => {
-  
+
   sendCreated(res, await leadService.create(req.body, req.user), "Lead created successfully");
 });
 
