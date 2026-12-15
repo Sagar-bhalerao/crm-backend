@@ -106,9 +106,11 @@ export async function findAll({ search, status, locationId, brandId, leadType, a
 
   if (search) {
     params.push(`%${search}%`);
-    where.push(`(l.first_name ILIKE $${params.length} OR l.last_name ILIKE $${params.length}
-                 OR l.mobile ILIKE $${params.length} OR l.email ILIKE $${params.length}
-                 OR l.lead_code ILIKE $${params.length})`);
+    where.push(`l::text ILIKE $${params.length}`);
+
+    // where.push(`(l.* ILIKE $${params.length} OR l.first_name ILIKE $${params.length} OR l.last_name ILIKE $${params.length}
+    //              OR l.mobile ILIKE $${params.length} OR l.email ILIKE $${params.length}
+    //              OR l.lead_code ILIKE $${params.length})`);
   }
   if (status) {
     params.push(status);
