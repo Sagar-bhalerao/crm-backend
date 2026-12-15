@@ -165,13 +165,14 @@ const pct = (v) => Math.min(100, Math.max(0, Number(v) || 0));
 /**
  * One line, worked out the same way as the quotation builder, so the saved
  * figures match what the salesperson saw:
- *   offer price = base less the discount, then the additional discount
+ *   offer price = base less both discounts added together (15% + 25% = 40%)
  *   billed qty  = quantity, or the minimum guarantee if that is higher
  *   amount      = offer price × billed qty, before GST
  */
 function priceItem(item) {
   const base = Number(item.basePrice);
-  const offer = base * (1 - pct(item.discountPercent) / 100) * (1 - pct(item.additionalDiscountPercent) / 100);
+  const discount = Math.min(100, pct(item.discountPercent) + pct(item.additionalDiscountPercent));
+  const offer = base * (1 - discount / 100);
   const billedQty = Math.max(Number(item.quantity), Number(item.minimumGuarantee) || 0);
   const amount = round(offer * billedQty);
 
