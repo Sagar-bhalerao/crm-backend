@@ -1,14 +1,31 @@
 import { query, withTransaction } from "../config/database.js";
 import { parsePagination, parseSort } from "../utils/pagination.js";
+import { calculate, pct, round } from "../utils/pricing.js";
 import { scopeClause } from "./lead.repository.js";
-import { calculate, round } from "./quotation.repository.js";
 
+const numOrNull = (v) => (v === null || v === undefined ? null : Number(v));
+
+// Lines saved before the breakdown existed have only description, qty, rate
+// and amount, so the breakdown fields come back null for them
 const toItem = (row) => ({
   id: row.id,
   description: row.description,
-  qty: Number(row.qty),
-  rate: Number(row.rate),
-  amount: Number(row.amount),
+  businessUnit: row.business_unit,
+  productName: row.product_name,
+  sku: row.sku,
+  sacCode: row.sac_code,
+  basePrice: numOrNull(row.base_price),
+  discountPercent: Number(row.discount_percent || 0),
+  additionalDiscountPercent: Number(row.additional_discount_percent || 0),
+  discountAmount: Number(row.discount_amount || 0),
+  quantity: numOrNull(row.quantity),
+  minimumGuarantee: numOrNull(row.minimum_guarantee),
+  qty: Number(row.qty), // billed quantity
+  rate: Number(row.rate), // offer price per unit
+  gstPercent: numOrNull(row.gst_percent),
+  gstAmount: Number(row.gst_amount || 0),
+  totalDiscount: Number(row.total_discount || 0),
+  amount: Number(row.amount), // before GST
   sortOrder: row.sort_order,
 });
 
@@ -27,6 +44,15 @@ const toInvoice = (row) => ({
   billingName: row.billing_name,
   billingGstin: row.billing_gstin,
   billingAddress: row.billing_address,
+  customerPan: row.customer_pan,
+  customerCin: row.customer_cin,
+  contactPerson: row.contact_person,
+  poNumber: row.po_number,
+  yourReference: row.your_reference,
+  salesPerson: row.sales_person,
+  segment: row.segment,
+  agentName: row.agent_name,
+  paymentTerms: row.payment_terms,
 
   subtotal: Number(row.subtotal),
   discount: Number(row.discount),
@@ -42,7 +68,7 @@ const toInvoice = (row) => ({
   balanceDue: round(Number(row.total) - Number(row.advance_due)),
   advancePaid: row.advance_paid != null ? Number(row.advance_paid) : null,
   paidAt: row.paid_at,
-  paymentMode: row.payment_mode,
+  paymentMode: row.payment_mode, // how the advance was paid: upi, card…
   paymentReference: row.payment_reference,
 
   notes: row.notes,
@@ -141,7 +167,6 @@ export async function findAll({ search, status, locationId, sort, page, pageSize
   };
 }
 
-
 export async function findById(id) {
   const { rows } = await query(`${SELECT()} WHERE pi.id = $1`, [id]);
   if (!rows[0]) return null;
@@ -163,28 +188,53 @@ export async function findActive(leadId) {
   return rows[0] ? findById(rows[0].id) : null;
 }
 
-async function insertItems(client, invoiceId, items) {
-  for (const [index, item] of items.entries()) {
+/** Priced lines (see utils/pricing.js), with their full breakdown. */
+async function insertItems(client, invoiceId, lines) {
+  for (const [index, line] of lines.entries()) {
     await client.query(
-      `INSERT INTO proforma_invoice_items (proforma_invoice_id, description, qty, rate, amount, sort_order)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [invoiceId, item.description, item.qty, item.rate, round(item.qty * item.rate), index]
+      `INSERT INTO proforma_invoice_items
+         (proforma_invoice_id, sort_order, description, business_unit, product_name, sku, sac_code,
+          base_price, discount_percent, additional_discount_percent, discount_amount,
+          quantity, minimum_guarantee, qty, rate, gst_percent, gst_amount, total_discount, amount)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+      [
+        invoiceId, index, line.description, line.businessUnit || null, line.productName, line.sku || null,
+        line.sacCode || null, line.basePrice, pct(line.discountPercent), pct(line.additionalDiscountPercent),
+        line.discountAmount, line.quantity, line.minimumGuarantee || null, line.qty, line.rate,
+        pct(line.gstPercent), line.gstAmount, line.totalDiscount, line.amount,
+      ]
     );
   }
 }
 
+// API field → column for the details typed in the invoice form
+const HEADER = {
+  billingName: "billing_name",
+  billingGstin: "billing_gstin",
+  billingAddress: "billing_address",
+  customerPan: "customer_pan",
+  customerCin: "customer_cin",
+  contactPerson: "contact_person",
+  poNumber: "po_number",
+  yourReference: "your_reference",
+  salesPerson: "sales_person",
+  segment: "segment",
+  agentName: "agent_name",
+  paymentTerms: "payment_terms",
+  advanceDue: "advance_due",
+  notes: "notes",
+};
+
 /**
- * Copies a quotation's totals and items into a new draft invoice.
- * Billing details and the advance come from the caller.
+ * Copies a quotation's totals and items into a new draft invoice. Each line
+ * gets its business unit's default SAC code. Billing details and the advance
+ * come from the caller.
  */
 export async function insertFromQuotation(leadId, quotationId, data, userId) {
   const id = await withTransaction(async (client) => {
     // Locking the lead row makes two "Create invoice" clicks take turns,
     // so they can't both read the same count and pick the same number.
-    const { rows: lead } = await client.query(
-      `SELECT lead_code FROM leads WHERE id = $1 FOR UPDATE`,
-      [leadId]
-    );
+    const { rows: lead } = await client.query(`SELECT lead_code FROM leads WHERE id = $1 FOR UPDATE`, [leadId]);
     const { rows: count } = await client.query(
       `SELECT count(*)::int AS n FROM proforma_invoices WHERE lead_id = $1`,
       [leadId]
@@ -201,27 +251,34 @@ export async function insertFromQuotation(leadId, quotationId, data, userId) {
     const base = `PI-${lead[0].lead_code}`;
     const invoiceNumber = count[0].n === 0 ? base : `${base}-${count[0].n + 1}`;
 
+    const keys = Object.keys(HEADER);
     const { rows } = await client.query(
       `INSERT INTO proforma_invoices
-         (lead_id, quotation_id, invoice_number, billing_name, billing_gstin, billing_address,
-          subtotal, discount, discount_type, tax_rate, tax_amount, total, advance_due, notes, created_by)
-       SELECT q.lead_id, q.id, $3, $4, $5, $6,
-              q.subtotal, q.discount, q.discount_type, q.tax_rate, q.tax_amount, q.total, $7, $8, $9
+         (lead_id, quotation_id, invoice_number, ${keys.map((k) => HEADER[k]).join(", ")},
+          subtotal, discount, discount_type, tax_rate, tax_amount, total, created_by)
+       SELECT q.lead_id, q.id, $3, ${keys.map((_, i) => `$${i + 4}`).join(", ")},
+              q.subtotal, q.discount, q.discount_type, q.tax_rate, q.tax_amount, q.total, $${keys.length + 4}
          FROM quotations q
         WHERE q.id = $2 AND q.lead_id = $1
        RETURNING id`,
-      [
-        leadId, quotationId, invoiceNumber, data.billingName, data.billingGstin,
-        data.billingAddress, data.advanceDue || 0, data.notes, userId,
-      ]
+      [leadId, quotationId, invoiceNumber, ...keys.map((k) => data[k] ?? (k === "advanceDue" ? 0 : null)), userId]
     );
     if (rows.length === 0) throw new Error("Quotation not found for this lead");
 
     const invoiceId = rows[0].id;
     await client.query(
-      `INSERT INTO proforma_invoice_items (proforma_invoice_id, description, qty, rate, amount, sort_order)
-       SELECT $1, description, qty, rate, amount, sort_order
-         FROM quotation_items WHERE quotation_id = $2`,
+      `INSERT INTO proforma_invoice_items
+         (proforma_invoice_id, sort_order, description, business_unit, product_name, sku, sac_code,
+          base_price, discount_percent, additional_discount_percent, discount_amount,
+          quantity, minimum_guarantee, qty, rate, gst_percent, gst_amount, total_discount, amount)
+       SELECT $1, qi.sort_order, qi.description, qi.business_unit, qi.product_name, qi.sku, bu.default_sac_code,
+              qi.base_price, qi.discount_percent, qi.additional_discount_percent, qi.discount_amount,
+              qi.quantity, qi.minimum_guarantee, qi.qty, qi.rate, qi.gst_percent, qi.gst_amount, qi.total_discount, qi.amount
+         FROM quotation_items qi
+         JOIN quotations q ON q.id = qi.quotation_id
+         JOIN leads l ON l.id = q.lead_id
+         LEFT JOIN business_units bu ON bu.location_id = l.location_id AND bu.name = qi.business_unit
+        WHERE qi.quotation_id = $2`,
       [invoiceId, quotationId]
     );
     return invoiceId;
@@ -231,54 +288,45 @@ export async function insertFromQuotation(leadId, quotationId, data, userId) {
 }
 
 /**
- * Edits a draft. Totals are recalculated whenever anything that feeds them
- * changes, using the new values where sent and the stored ones otherwise.
+ * Edits a draft. When lines come in, they are already priced by the service
+ * and the totals are worked out from them; discounts and GST live on each
+ * line, so the invoice-wide discount is always zero from here on.
  */
-export async function updateDraft(id, changes) {
+export async function updateDraft(id, changes, lines = null) {
   await withTransaction(async (client) => {
-    const { rows } = await client.query(`SELECT * FROM proforma_invoices WHERE id = $1 FOR UPDATE`, [id]);
-    const current = rows[0];
+    await client.query(`SELECT id FROM proforma_invoices WHERE id = $1 FOR UPDATE`, [id]);
 
-    if (changes.items) {
-      await client.query(`DELETE FROM proforma_invoice_items WHERE proforma_invoice_id = $1`, [id]);
-      await insertItems(client, id, changes.items);
-    }
-
-    const { rows: items } = await client.query(
-      `SELECT qty, rate FROM proforma_invoice_items WHERE proforma_invoice_id = $1`,
-      [id]
-    );
-    const discount = changes.discount ?? current.discount;
-    const discountType = changes.discountType ?? current.discount_type;
-    const taxRate = changes.taxRate ?? current.tax_rate;
-    const totals = calculate(items, discount, discountType, taxRate);
-
-    const map = {
-      billingName: "billing_name", billingGstin: "billing_gstin", billingAddress: "billing_address",
-      advanceDue: "advance_due", notes: "notes",
-    };
     const sets = [];
     const params = [];
-
-    for (const [key, column] of Object.entries(map)) {
-      if (key in changes) {
-        params.push(changes[key]);
-        sets.push(`${column} = $${params.length}`);
-      }
-    }
-    for (const [column, value] of [
-      ["subtotal", totals.subtotal], ["discount", discount || 0], ["discount_type", discountType],
-      ["tax_rate", taxRate], ["tax_amount", totals.taxAmount], ["total", totals.total],
-    ]) {
+    const set = (column, value) => {
       params.push(value);
       sets.push(`${column} = $${params.length}`);
+    };
+
+    for (const [key, column] of Object.entries(HEADER)) {
+      if (key in changes) set(column, changes[key]);
     }
 
-    params.push(id);
-    await client.query(
-      `UPDATE proforma_invoices SET ${sets.join(", ")}, updated_date = now() WHERE id = $${params.length}`,
-      params
-    );
+    if (lines) {
+      await client.query(`DELETE FROM proforma_invoice_items WHERE proforma_invoice_id = $1`, [id]);
+      await insertItems(client, id, lines);
+
+      const totals = calculate(lines);
+      set("subtotal", totals.subtotal);
+      set("discount", 0);
+      set("discount_type", "rupees");
+      set("tax_rate", totals.taxRate);
+      set("tax_amount", totals.taxAmount);
+      set("total", totals.total);
+    }
+
+    if (sets.length) {
+      params.push(id);
+      await client.query(
+        `UPDATE proforma_invoices SET ${sets.join(", ")}, updated_date = now() WHERE id = $${params.length}`,
+        params
+      );
+    }
   });
 
   return findById(id);

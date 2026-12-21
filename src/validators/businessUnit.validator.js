@@ -19,6 +19,7 @@ const fields = {
   paymentTerms: text,
   cancellationPolicy: text,
   terms: text,
+  defaultSacCode: z.string().trim().refine((v) => v === "" || /^\d{4,8}$/.test(v), "A SAC code is 4 to 8 digits.").nullish(),
 };
 
 export const createBusinessUnitSchema = z

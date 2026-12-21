@@ -5,13 +5,13 @@ const emptyToNull = (schema) => z.preprocess((v) => (v === "" ? null : v), schem
 
 const optionalText = (max) => emptyToNull(z.string().trim().max(max).nullable().optional());
 
+/** An optional upper-case code that must match its format when given (GSTIN, PAN, CIN). */
+const code = (re, message) => emptyToNull(z.string().trim().toUpperCase().regex(re, message).nullable().optional());
+
 // 2-digit state code, PAN, entity number, Z, checksum
-const gstin = emptyToNull(
-  z.string().trim().toUpperCase()
-    .regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, "Enter a valid 15-character GSTIN")
-    .nullable()
-    .optional()
-);
+const gstin = code(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, "Enter a valid 15-character GSTIN");
+const pan = code(/^[A-Z]{5}[0-9]{4}[A-Z]$/, "Enter a valid 10-character PAN, like AAACQ6566G");
+const cin = code(/^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/, "Enter a valid 21-character CIN");
 
 export const PAYMENT_MODES = ["upi", "card", "bank_transfer", "cash", "cheque"];
 
@@ -19,39 +19,53 @@ export const invoiceIdParam = z.object({
   id: z.coerce.number().int().positive(),
 });
 
+// Same fields as a quotation line, plus the SAC code; the server prices it
 const itemSchema = z.object({
-  description: z.string().trim().min(1, "Item description is required").max(500),
-  qty: z.coerce.number().positive("Quantity must be more than 0"),
-  rate: z.coerce.number().min(0, "Rate can't be negative"),
+  businessUnit: z.string().trim().max(100).nullish(),
+  productName: z.string().trim().min(1, "Enter a product.").max(255),
+  sku: z.string().trim().max(100).nullish(),
+  sacCode: emptyToNull(z.string().trim().regex(/^\d{4,8}$/, "A SAC code is 4 to 8 digits.").nullish()),
+  basePrice: z.coerce.number().positive("Enter the base price."),
+  discountPercent: z.coerce.number().min(0).max(100).default(0),
+  additionalDiscountPercent: z.coerce.number().min(0).max(100).default(0),
+  quantity: z.coerce.number().positive("Enter a quantity."),
+  minimumGuarantee: z.coerce.number().min(0).nullish(),
+  gstPercent: z.coerce.number().min(0).max(100),
+}).refine((i) => i.discountPercent + i.additionalDiscountPercent <= 100, {
+  message: "The two discounts together can't be more than 100%.",
+  path: ["additionalDiscountPercent"],
 });
+
+// The PI header's customer and reference details, as on the printed invoice
+const headerFields = {
+  billingGstin: gstin,
+  billingAddress: optionalText(1000),
+  customerPan: pan,
+  customerCin: cin,
+  contactPerson: optionalText(150),
+  poNumber: optionalText(60),
+  yourReference: optionalText(120),
+  salesPerson: optionalText(150),
+  segment: optionalText(60),
+  agentName: optionalText(150),
+  paymentTerms: optionalText(200),
+  advanceDue: z.coerce.number().min(0, "Advance can't be negative").optional(),
+  notes: optionalText(2000),
+};
 
 export const createInvoiceSchema = z.object({
   // Optional: the service uses the lead's current quotation when not given
   quotationId: z.coerce.number().int().positive().optional(),
   // Optional: defaults to the lead's company name, or the customer's name
   billingName: emptyToNull(z.string().trim().min(1).max(200).nullable().optional()),
-  billingGstin: gstin,
-  billingAddress: optionalText(1000),
-  advanceDue: z.coerce.number().min(0, "Advance can't be negative").optional(),
-  notes: optionalText(2000),
+  ...headerFields,
 });
 
-export const updateInvoiceSchema = z
-  .object({
-    billingName: z.string().trim().min(1, "Billing name is required").max(200).optional(),
-    billingGstin: gstin,
-    billingAddress: optionalText(1000),
-    advanceDue: z.coerce.number().min(0, "Advance can't be negative").optional(),
-    notes: optionalText(2000),
-    items: z.array(itemSchema).min(1, "Add at least one item").optional(),
-    discount: z.coerce.number().min(0).optional(),
-    discountType: z.enum(["rupees", "percentage"]).optional(),
-    taxRate: z.coerce.number().min(0).max(100).optional(),
-  })
-  .refine((d) => !(d.discountType === "percentage" && d.discount > 100), {
-    message: "A percentage discount can't be more than 100",
-    path: ["discount"],
-  });
+export const updateInvoiceSchema = z.object({
+  billingName: z.string().trim().min(1, "Billing name is required").max(200).optional(),
+  ...headerFields,
+  items: z.array(itemSchema).min(1, "Add at least one item").optional(),
+});
 
 export const paymentSchema = z.object({
   advancePaid: z.coerce.number().positive("Enter the amount received"),
