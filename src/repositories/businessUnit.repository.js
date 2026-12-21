@@ -20,6 +20,7 @@ const toUnit = (row) => ({
   pdfGeneratedAt: row.pdf_generated_at,
   createdAt: row.created_date,
   updatedAt: row.updated_date,
+  defaultSacCode: row.default_sac_code || "",
 });
 
 const SELECT = () => `
@@ -68,12 +69,12 @@ export async function insert(d) {
   const { rows } = await query(
     `INSERT INTO business_units
        (location_id, name, display_name, sort_order, status, instructions,
-        advance_percent, payment_terms, cancellation_policy, terms)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+        advance_percent, payment_terms, cancellation_policy, terms, default_sac_code)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
     [
       d.locationId, d.name, d.displayName || null, d.sortOrder ?? 0, d.status ?? 1,
       JSON.stringify(d.instructions || []), d.advancePercent ?? null,
-      d.paymentTerms || null, d.cancellationPolicy || null, d.terms || null,
+      d.paymentTerms || null, d.cancellationPolicy || null, d.terms || null, d.defaultSacCode || null,
     ]
   );
   return findById(rows[0].id);
@@ -89,6 +90,7 @@ const COLUMNS = {
   paymentTerms: "payment_terms",
   cancellationPolicy: "cancellation_policy",
   terms: "terms",
+  defaultSacCode: "default_sac_code",
 };
 
 export async function update(id, changes) {

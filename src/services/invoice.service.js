@@ -1,11 +1,14 @@
+import * as billingProfileRepo from "../repositories/billingProfile.repository.js";
 import * as invoiceRepo from "../repositories/invoice.repository.js";
 import * as leadRepo from "../repositories/lead.repository.js";
 import * as quotationRepo from "../repositories/quotation.repository.js";
 import * as leadService from "./lead.service.js";
+import { stampDataUrl } from "./billingProfile.service.js";
 import { generateInvoicePdf } from "./invoicePdf.js";
 import { buildInvoiceEmail } from "./invoiceEmail.js";
 import { sendLeadEmail } from "./emailSender.js";
 import { ApiError } from "../utils/ApiError.js";
+import { calculate, priceItem } from "../utils/pricing.js";
 import { fileExists } from "../utils/storage.js";
 
 const rupees = (n) => `₹${Number(n).toLocaleString("en-IN")}`;
@@ -74,6 +77,16 @@ export async function create(leadId, data, user) {
         billingName: data.billingName || lead.companyName || lead.name,
         billingGstin: "billingGstin" in data ? data.billingGstin : lead.companyGstin || null,
         billingAddress: data.billingAddress ?? null,
+        customerPan: data.customerPan ?? null,
+        customerCin: data.customerCin ?? null,
+        contactPerson: data.contactPerson ?? null,
+        poNumber: data.poNumber ?? null,
+        yourReference: data.yourReference ?? null,
+        // Kept on the invoice as written, so a later reassignment doesn't change a document already sent
+        salesPerson: data.salesPerson ?? lead.assignedToName ?? null,
+        segment: data.segment ?? lead.leadType ?? null,
+        agentName: data.agentName ?? null,
+        paymentTerms: data.paymentTerms ?? null,
         advanceDue,
         notes: data.notes ?? null,
       },
@@ -102,20 +115,19 @@ export async function update(id, changes, user) {
     throw ApiError.badRequest("Only a draft can be edited. Cancel this invoice and issue a new one to change it.");
   }
 
+  // Lines are priced here, the same way as quotations; the browser's figures are display only
+  const { items, ...header } = changes;
+  const lines = items ? items.map(priceItem) : null;
+
   // Check the advance against the total these changes will produce,
   // not the total the invoice has now
-  const totals = quotationRepo.calculate(
-    changes.items ?? invoice.items,
-    changes.discount ?? invoice.discount,
-    changes.discountType ?? invoice.discountType,
-    changes.taxRate ?? invoice.taxRate
-  );
-  const advanceDue = changes.advanceDue ?? invoice.advanceDue;
-  if (advanceDue > totals.total) {
-    throw ApiError.badRequest(`The advance can't be more than the total of ${rupees(totals.total)}.`);
+  const total = lines ? calculate(lines).total : invoice.total;
+  const advanceDue = header.advanceDue ?? invoice.advanceDue;
+  if (advanceDue > total) {
+    throw ApiError.badRequest(`The advance can't be more than the total of ${rupees(total)}.`);
   }
 
-  const updated = await invoiceRepo.updateDraft(id, changes);
+  const updated = await invoiceRepo.updateDraft(id, header, lines);
   // The old PDF no longer matches, so it is regenerated straight away
   return withPdf(updated, user);
 }
@@ -138,7 +150,11 @@ export async function generatePdf(id, user) {
   const context = await quotationRepo.findContext(invoice.leadId);
   if (!context) throw ApiError.notFound("The lead for this invoice no longer exists.");
 
-  const path = await generateInvoicePdf(invoice, context);
+  // The seller's side of the invoice: legal entity, bank account, stamp
+  const seller = await billingProfileRepo.findByLocation(context.location_id);
+  const stamp = await stampDataUrl(seller);
+
+  const path = await generateInvoicePdf(invoice, context, seller, stamp);
   return invoiceRepo.setPdfPath(id, path);
 }
 
@@ -155,15 +171,18 @@ export async function getPdf(id, user) {
  * asking for it twice). A failed send leaves the status as it was.
  */
 export async function send(id, user) {
-  const invoice = await getById(id, user);
+  let invoice = await getById(id, user);
   // Paid invoices can be sent again: customers ask for another copy
   if (["cancelled", "superseded"].includes(invoice.status)) {
     throw ApiError.badRequest(
       invoice.status === "cancelled" ? "This invoice has been cancelled." : "This version has been replaced by a newer one."
     );
   }
-  if (!invoice.pdfPath) throw ApiError.badRequest("Generate the PDF before sending.");
   if (invoice.advanceDue <= 0) throw ApiError.badRequest("Set the advance amount before sending the invoice.");
+
+  // Also when the file isn't on this server: the database can be shared
+  // between machines, but each one keeps its own storage folder
+  if (!invoice.pdfPath || !(await fileExists(invoice.pdfPath))) invoice = await generatePdf(id, user);
 
   const lead = await leadRepo.findById(invoice.leadId);
   const context = await quotationRepo.findContext(invoice.leadId);
@@ -174,7 +193,7 @@ export async function send(id, user) {
       messageType: "proforma_invoice",
       subject,
       body,
-      attachments: [{ path: invoice.pdfPath, filename: `${invoice.invoiceNumber}.pdf` }],
+      attachments: [{ path: invoice.pdfPath, filename: `${invoice.invoiceNumber}.pdf`, source: "invoice" }],
       userId: user.id,
     });
   } catch (err) {
