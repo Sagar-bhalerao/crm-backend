@@ -30,17 +30,24 @@ export function priceItem(item) {
     amount,
     totalDiscount: round((base - offer) * billedQty),
     gstAmount: round((amount * pct(item.gstPercent)) / 100),
+    vatAmount: round((amount * pct(item.vatPercent)) / 100),
   };
 }
 
-/** Totals from priced lines, never trusted from the browser. GST is charged per line. */
+/**
+ * Totals from priced lines, never trusted from the browser. Tax is charged
+ * per line. taxAmount is GST only; VAT on liquor is kept apart, because
+ * CGST and SGST are each half of the GST.
+ */
 export function calculate(lines) {
   const subtotal = round(lines.reduce((sum, l) => sum + l.amount, 0));
   const taxAmount = round(lines.reduce((sum, l) => sum + l.gstAmount, 0));
+  const vatAmount = round(lines.reduce((sum, l) => sum + l.vatAmount, 0));
   return {
     subtotal,
     taxAmount,
-    total: round(subtotal + taxAmount),
+    vatAmount,
+    total: round(subtotal + taxAmount + vatAmount),
     // The single rate that gives the same GST, for older screens that show one rate
     taxRate: subtotal > 0 ? round((taxAmount / subtotal) * 100) : 0,
   };

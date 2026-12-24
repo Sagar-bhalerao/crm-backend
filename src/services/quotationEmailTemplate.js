@@ -1,4 +1,5 @@
 import sanitizeHtml from "sanitize-html";
+import { hasVat, packageHeading } from "../utils/packageLines.js";
 import { toPoints } from "../utils/points.js";
 
 /**
@@ -131,11 +132,12 @@ const bullets = (text) => {
 
 function detailsTable(quotation, context, units) {
   const minimum = Math.max(0, ...quotation.items.map((i) => Number(i.minimumGuarantee) || 0));
+  const packages = [...new Set(quotation.items.map((i) => i.packageName).filter(Boolean))];
   const rows = [
     ["Quotation", `${quotation.quotationCode}${quotation.version > 1 ? ` (v${quotation.version})` : ""}`],
     ["Date of visit", longDate(context.event_date)],
     ["Park", unitNames(units, context)],
-    ["Package", context.lead_type],
+    ["Package", packages.join(", ") || context.lead_type],
     ["Guests", context.guests],
     ["Minimum guarantee", minimum || ""],
   ].filter(([, value]) => value !== "" && value !== null && value !== undefined);
@@ -162,24 +164,36 @@ function itemsTable(quotation) {
   const td = (content, align = "right", extra = "") =>
     `<td style="padding:10px 8px;font-size:13px;color:${INK};text-align:${align};vertical-align:top;border-bottom:1px solid ${LINE};${extra}">${content}</td>`;
 
+  // Only quotations with liquor say "tax"; the rest keep the GST wording
+  const withVat = hasVat(quotation.items);
+  const tax = withVat ? "tax" : "GST";
+
   const rows = quotation.items
-    .map((item) => {
-      const gst = Number(gstOf(item)) || 0;
+    .map((item, index) => {
+      const vat = Number(item.vatPercent) || 0;
+      const gst = vat ? 0 : Number(gstOf(item)) || 0;
+      const heading = packageHeading(quotation.items, index);
+      const headingRow = heading
+        ? `<tr><td colspan="6" style="padding:9px 8px;font-size:13px;font-weight:bold;color:${INK};background:#f8fafc;border-bottom:1px solid ${LINE};">${escape(heading)}</td></tr>`
+        : "";
+      const about = item.itemDescription
+        ? `<div style="font-size:11px;color:${MUTED};margin-top:2px;">${escape(item.itemDescription)}</div>`
+        : "";
       const base = item.basePrice ?? item.rate;
-      const withGst = round2(item.rate * (1 + gst / 100));
+      const withTax = round2(item.rate * (1 + (gst + vat) / 100));
       const lineGst = item.gstPercent != null ? item.gstAmount : round2((item.amount * gst) / 100);
       const unit = item.businessUnit
         ? `<div style="font-size:11px;color:${MUTED};margin-bottom:2px;">${escape(item.businessUnit)}</div>`
         : "";
       const struck = base > item.rate ? `<span style="color:${MUTED};text-decoration:line-through;">${money(base)}</span>` : money(base);
 
-      return `<tr>
-        ${td(`${unit}${escape(item.productName || item.description)}`, "left")}
+      return `${headingRow}<tr>
+        ${td(`${unit}${escape(item.productName || item.description)}${about}`, "left")}
         ${td(struck)}
         ${td(money(item.rate))}
-        ${td(`${money(withGst)}<div style="font-size:11px;color:${MUTED};">incl. ${gst}% GST</div>`, "right", "font-weight:bold;")}
+        ${td(`${money(withTax)}<div style="font-size:11px;color:${MUTED};">incl. ${vat ? `${vat}% VAT` : `${gst}% GST`}</div>`, "right", "font-weight:bold;")}
         ${td(escape(item.qty))}
-        ${td(money(item.amount + lineGst))}
+        ${td(money(item.amount + lineGst + (item.vatAmount || 0)))}
       </tr>`;
     })
     .join("");
@@ -187,7 +201,7 @@ function itemsTable(quotation) {
   return `
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid ${LINE};">
     <tr>
-      ${th("Ticket", "left").replace("<th ", '<th width="26%" ')}${th("Price without GST")}${th("Offer price without GST")}${th("Selling price with GST")}${th("Qty")}${th("Amount")}
+      ${th(quotation.items.some((i) => i.packageName) ? "Item" : "Ticket", "left").replace("<th ", '<th width="26%" ')}${th(`Price without ${tax}`)}${th(`Offer price without ${tax}`)}${th(`Selling price with ${tax}`)}${th("Qty")}${th("Amount")}
     </tr>
     ${rows}
   </table>`;
@@ -211,7 +225,8 @@ function totalsTable(quotation, units) {
     ${quotation.discountAmount > 0 ? row("Discount", `− ${money(quotation.discountAmount)}`) : ""}
     ${row("CGST", money(cgst))}
     ${row("SGST", money(sgst))}
-    ${row("Total (incl. GST)", money(quotation.total), true)}
+    ${quotation.vatAmount > 0 ? row("VAT", money(quotation.vatAmount)) : ""}
+    ${row(quotation.vatAmount > 0 ? "Total (incl. taxes)" : "Total (incl. GST)", money(quotation.total), true)}
     ${advance >= 0 ? row(`Advance to confirm (${advance}%)`, money(round2((quotation.total * advance) / 100))) : ""}
   </table>
   <div style="clear:both;"></div>`;

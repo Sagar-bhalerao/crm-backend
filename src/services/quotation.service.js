@@ -1,6 +1,7 @@
 import * as leadRepo from "../repositories/lead.repository.js";
 import * as quotationRepo from "../repositories/quotation.repository.js";
 import * as leadService from "./lead.service.js";
+import { checkPackagesAllowed } from "./rateCard.service.js";
 import { generateQuotationPdf } from "./quotationPdf.js";
 import { ApiError } from "../utils/ApiError.js";
 import { fileExists } from "../utils/storage.js";
@@ -37,6 +38,7 @@ export async function create(leadId, data, user) {
     throw ApiError.badRequest("This lead is closed, so a quotation cannot be added.");
   }
   if (!data.items?.length) throw ApiError.badRequest("Add at least one item.");
+  await checkPackagesAllowed(lead, data.items);
 
   const quotation = await quotationRepo.insertVersion(leadId, data, user.id);
 

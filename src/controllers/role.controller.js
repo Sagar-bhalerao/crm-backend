@@ -19,14 +19,14 @@ export const create = asyncHandler(async (req, res) => {
 });
 
 export const update = asyncHandler(async (req, res) => {
-  sendOk(res, await roleService.update(req.params.id, req.body), "Role updated successfully");
+  sendOk(res, await roleService.update(req.params.id, req.body, req.user), "Role updated successfully");
 });
 
 export const setStatus = asyncHandler(async (req, res) => {
-  const role = await roleService.setStatus(req.params.id, req.body.status);
+  const role = await roleService.setStatus(req.params.id, req.body.status, req.user);
   sendOk(res, role, role.status === 1 ? "Role activated" : "Role deactivated");
 });
 
 export const remove = asyncHandler(async (req, res) => {
-  sendOk(res, await roleService.remove(req.params.id), "Role deleted");
+  sendOk(res, await roleService.remove(req.params.id, req.user), "Role deleted");
 });

@@ -9,21 +9,21 @@ import {
 
 export const rateCardRoutes = Router();
 
-rateCardRoutes.get("/options", requirePermission("settings.view"), rateCardController.options);
+rateCardRoutes.get("/options", requirePermission("ratecard.view"), rateCardController.options);
 
-rateCardRoutes.get("/", requirePermission("settings.view"), validate({ query: listRateCardsSchema }), rateCardController.list);
+rateCardRoutes.get("/", requirePermission("ratecard.view"), validate({ query: listRateCardsSchema }), rateCardController.list);
 
 // The quotation builder needs this, so it goes with quotations, not settings
 rateCardRoutes.get("/for-lead/:leadId", requirePermission("quotation.create"), rateCardController.forLead);
 
-rateCardRoutes.get("/:id", requirePermission("settings.view"), validate({ params: rateCardIdParam }), rateCardController.getOne);
+rateCardRoutes.get("/:id", requirePermission("ratecard.view"), validate({ params: rateCardIdParam }), rateCardController.getOne);
 
-rateCardRoutes.post("/", requirePermission("settings.manage"), validate({ body: createRateCardSchema }), rateCardController.create);
+rateCardRoutes.post("/", requirePermission("ratecard.manage"), validate({ body: createRateCardSchema }), rateCardController.create);
 
-rateCardRoutes.post("/copy", requirePermission("settings.manage"), validate({ body: copySchema }), rateCardController.copy);
+rateCardRoutes.post("/copy", requirePermission("ratecard.manage"), validate({ body: copySchema }), rateCardController.copy);
 
-rateCardRoutes.put("/:id", requirePermission("settings.manage"), validate({ params: rateCardIdParam, body: updateRateCardSchema }), rateCardController.update);
+rateCardRoutes.put("/:id", requirePermission("ratecard.manage"), validate({ params: rateCardIdParam, body: updateRateCardSchema }), rateCardController.update);
 
-rateCardRoutes.patch("/:id/status", requirePermission("settings.manage"), validate({ params: rateCardIdParam, body: rateCardStatusSchema }), rateCardController.setStatus);
+rateCardRoutes.patch("/:id/status", requirePermission("ratecard.manage"), validate({ params: rateCardIdParam, body: rateCardStatusSchema }), rateCardController.setStatus);
 
-rateCardRoutes.delete("/:id", requirePermission("settings.manage"), validate({ params: rateCardIdParam }), rateCardController.remove);
+rateCardRoutes.delete("/:id", requirePermission("ratecard.manage"), validate({ params: rateCardIdParam }), rateCardController.remove);

@@ -1,4 +1,5 @@
 import puppeteer from "puppeteer";
+import { hasVat, packageHeading } from "../utils/packageLines.js";
 import { buildPath, saveFile } from "../utils/storage.js";
 
 const money = (n) =>
@@ -28,6 +29,7 @@ function buildHtml(quotation, context) {
   // Quotations saved before GST went per line have one rate for everything
   const gstOf = (item) => item.gstPercent ?? quotation.taxRate;
 
+  const withVat = hasVat(quotation.items);
   const rows = quotation.items
     .map((item, i) => {
       const discounts = [item.discountPercent, item.additionalDiscountPercent]
@@ -36,25 +38,29 @@ function buildHtml(quotation, context) {
         .join(" + ");
       const atMinimum = item.quantity != null && item.qty > item.quantity;
 
+      const heading = packageHeading(quotation.items, i);
+
       return `
+      ${heading ? `<tr class="group"><td colspan="8">${escape(heading)}</td></tr>` : ""}
       <tr>
         <td class="num">${i + 1}</td>
         <td>
           ${item.businessUnit ? `<div class="sub">${escape(item.businessUnit)}</div>` : ""}
           ${escape(item.productName || item.description)}
+          ${item.itemDescription ? `<div class="sub">${escape(item.itemDescription)}</div>` : ""}
         </td>
         <td class="right">${money(item.basePrice ?? item.rate)}</td>
         <td class="right">${discounts || "—"}</td>
         <td class="right">${money(item.rate)}</td>
         <td class="right">${item.qty}${atMinimum ? `<div class="sub">Min. guarantee</div>` : ""}</td>
-        <td class="right">${gstOf(item)}%</td>
+        <td class="right">${item.vatPercent > 0 ? `VAT ${item.vatPercent}` : `${withVat ? "GST " : ""}${gstOf(item)}`}%</td>
         <td class="right">${money(item.amount)}</td>
       </tr>`;
     })
     .join("");
 
   // GST is split equally between CGST and SGST; name the rate only when every line shares it
-  const rates = [...new Set(quotation.items.map(gstOf))];
+  const rates = [...new Set(quotation.items.filter((i) => !(i.vatPercent > 0)).map(gstOf))];
   const half = rates.length === 1 ? ` (${rates[0] / 2}%)` : "";
   const cgst = Math.round(quotation.taxAmount * 50) / 100;
   const sgst = Math.round((quotation.taxAmount - cgst) * 100) / 100;
@@ -89,6 +95,8 @@ function buildHtml(quotation, context) {
     td { padding: 8px 8px; border-bottom: 1px solid #e5e7eb; vertical-align: top; font-size: 11px; }
   th { padding: 8px 8px; }
   .sub { color: #6b7280; font-size: 9.5px; margin-top: 1px; }
+  .group td { background: #f9fafb; font-weight: 700; color: #111827; }
+  tr { break-inside: avoid; }
   .right { text-align: right; }
   .num { width: 28px; color: #9ca3af; }
 
@@ -141,7 +149,7 @@ function buildHtml(quotation, context) {
       <tr>
                 <th class="num">#</th><th>Item</th>
         <th class="right">Base price</th><th class="right">Discount</th><th class="right">Offer price</th>
-        <th class="right">Qty</th><th class="right">GST</th><th class="right">Taxable value</th>
+        <th class="right">Qty</th><th class="right">${withVat ? "Tax" : "GST"}</th><th class="right">Taxable value</th>
       </tr>
     </thead>
     <tbody>${rows}</tbody>
@@ -154,6 +162,7 @@ function buildHtml(quotation, context) {
       : ""}
         <div><span>CGST${half}</span><span>${money(cgst)}</span></div>
     <div><span>SGST${half}</span><span>${money(sgst)}</span></div>
+    ${withVat ? `<div><span>VAT</span><span>${money(quotation.vatAmount)}</span></div>` : ""}
     <div class="grand"><span>Total</span><span>${money(quotation.total)}</span></div>
   </div>
 

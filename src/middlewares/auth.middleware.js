@@ -28,9 +28,13 @@ export async function authenticate(req, res, next) {
 
 export const requireAuth = (req, res, next) => (req.user ? next() : next(ApiError.unauthorized()));
 
-/** Route guard: requirePermission("brand.create") */
-export const requirePermission = (permission) => (req, res, next) => {
+/**
+ * Route guard: requirePermission("brand.create")
+ * With several keys, holding any one of them is enough. That is for lists
+ * that more than one screen reads, such as locations.
+ */
+export const requirePermission = (...permissions) => (req, res, next) => {
   const held = req.user?.permissions || [];
-  if (held.includes(permission)) return next();
-  next(ApiError.forbidden(`This action needs the "${permission}" permission.`));
+  if (permissions.some((p) => held.includes(p))) return next();
+  next(ApiError.forbidden(`This action needs the "${permissions.join('" or "')}" permission.`));
 };
