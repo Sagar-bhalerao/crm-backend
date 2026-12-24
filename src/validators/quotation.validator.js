@@ -17,7 +17,14 @@ const quotationItemSchema = z.object({
   quantity: z.coerce.number().positive("Enter a quantity."),
   minimumGuarantee: z.coerce.number().min(0).nullish(),
   gstPercent: z.coerce.number().min(0).max(100),
+  packageName: z.string().trim().max(150).nullish(),
+  itemDescription: z.string().trim().max(500, "Description is too long").nullish(),
+  vatPercent: z.coerce.number().min(0).max(100).default(0),
+}).refine((i) => !(i.gstPercent > 0 && i.vatPercent > 0), {
+  message: "An item has either GST or VAT, not both.",
+  path: ["vatPercent"],
 });
+
 export const createQuotationSchema = z.object({
   items: z.array(quotationItemSchema).min(1, "Add at least one item."), 
   validUntil: z.preprocess((v) => (v === "" || v === undefined ? null : v), z.coerce.date().nullable()),

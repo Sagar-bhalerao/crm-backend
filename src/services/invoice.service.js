@@ -3,6 +3,7 @@ import * as invoiceRepo from "../repositories/invoice.repository.js";
 import * as leadRepo from "../repositories/lead.repository.js";
 import * as quotationRepo from "../repositories/quotation.repository.js";
 import * as leadService from "./lead.service.js";
+import { checkPackagesAllowed } from "./rateCard.service.js";
 import { stampDataUrl } from "./billingProfile.service.js";
 import { generateInvoicePdf } from "./invoicePdf.js";
 import { buildInvoiceEmail } from "./invoiceEmail.js";
@@ -117,6 +118,7 @@ export async function update(id, changes, user) {
 
   // Lines are priced here, the same way as quotations; the browser's figures are display only
   const { items, ...header } = changes;
+  if (items) await checkPackagesAllowed(await leadRepo.findById(invoice.leadId), items);
   const lines = items ? items.map(priceItem) : null;
 
   // Check the advance against the total these changes will produce,

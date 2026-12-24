@@ -24,6 +24,10 @@ const toItem = (row) => ({
   rate: Number(row.rate), // offer price per unit
   gstPercent: numOrNull(row.gst_percent),
   gstAmount: Number(row.gst_amount || 0),
+  packageName: row.package_name,
+  itemDescription: row.item_description,
+  vatPercent: Number(row.vat_percent || 0),
+  vatAmount: Number(row.vat_amount || 0),
   totalDiscount: Number(row.total_discount || 0),
   amount: Number(row.amount), // before GST
   sortOrder: row.sort_order,
@@ -61,7 +65,8 @@ const toInvoice = (row) => ({
     ? Math.round(Number(row.subtotal) * Number(row.discount)) / 100
     : Number(row.discount),
   taxRate: Number(row.tax_rate),
-  taxAmount: Number(row.tax_amount),
+  taxAmount: Number(row.tax_amount), // GST only
+  vatAmount: Number(row.vat_amount || 0),
   total: Number(row.total),
 
   advanceDue: Number(row.advance_due),
@@ -195,13 +200,15 @@ async function insertItems(client, invoiceId, lines) {
       `INSERT INTO proforma_invoice_items
          (proforma_invoice_id, sort_order, description, business_unit, product_name, sku, sac_code,
           base_price, discount_percent, additional_discount_percent, discount_amount,
-          quantity, minimum_guarantee, qty, rate, gst_percent, gst_amount, total_discount, amount)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+          quantity, minimum_guarantee, qty, rate, gst_percent, gst_amount, total_discount, amount,
+          package_name, item_description, vat_percent, vat_amount)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
       [
         invoiceId, index, line.description, line.businessUnit || null, line.productName, line.sku || null,
         line.sacCode || null, line.basePrice, pct(line.discountPercent), pct(line.additionalDiscountPercent),
         line.discountAmount, line.quantity, line.minimumGuarantee || null, line.qty, line.rate,
         pct(line.gstPercent), line.gstAmount, line.totalDiscount, line.amount,
+        line.packageName || null, line.itemDescription || null, pct(line.vatPercent), line.vatAmount,
       ]
     );
   }
@@ -255,9 +262,9 @@ export async function insertFromQuotation(leadId, quotationId, data, userId) {
     const { rows } = await client.query(
       `INSERT INTO proforma_invoices
          (lead_id, quotation_id, invoice_number, ${keys.map((k) => HEADER[k]).join(", ")},
-          subtotal, discount, discount_type, tax_rate, tax_amount, total, created_by)
+          subtotal, discount, discount_type, tax_rate, tax_amount, vat_amount, total, created_by)
        SELECT q.lead_id, q.id, $3, ${keys.map((_, i) => `$${i + 4}`).join(", ")},
-              q.subtotal, q.discount, q.discount_type, q.tax_rate, q.tax_amount, q.total, $${keys.length + 4}
+              q.subtotal, q.discount, q.discount_type, q.tax_rate, q.tax_amount, q.vat_amount, q.total, $${keys.length + 4}
          FROM quotations q
         WHERE q.id = $2 AND q.lead_id = $1
        RETURNING id`,
@@ -270,10 +277,12 @@ export async function insertFromQuotation(leadId, quotationId, data, userId) {
       `INSERT INTO proforma_invoice_items
          (proforma_invoice_id, sort_order, description, business_unit, product_name, sku, sac_code,
           base_price, discount_percent, additional_discount_percent, discount_amount,
-          quantity, minimum_guarantee, qty, rate, gst_percent, gst_amount, total_discount, amount)
+          quantity, minimum_guarantee, qty, rate, gst_percent, gst_amount, total_discount, amount,
+          package_name, item_description, vat_percent, vat_amount)
        SELECT $1, qi.sort_order, qi.description, qi.business_unit, qi.product_name, qi.sku, bu.default_sac_code,
               qi.base_price, qi.discount_percent, qi.additional_discount_percent, qi.discount_amount,
-              qi.quantity, qi.minimum_guarantee, qi.qty, qi.rate, qi.gst_percent, qi.gst_amount, qi.total_discount, qi.amount
+              qi.quantity, qi.minimum_guarantee, qi.qty, qi.rate, qi.gst_percent, qi.gst_amount, qi.total_discount, qi.amount,
+              qi.package_name, qi.item_description, qi.vat_percent, qi.vat_amount
          FROM quotation_items qi
          JOIN quotations q ON q.id = qi.quotation_id
          JOIN leads l ON l.id = q.lead_id
@@ -317,6 +326,7 @@ export async function updateDraft(id, changes, lines = null) {
       set("discount_type", "rupees");
       set("tax_rate", totals.taxRate);
       set("tax_amount", totals.taxAmount);
+      set("vat_amount", totals.vatAmount);
       set("total", totals.total);
     }
 

@@ -24,9 +24,9 @@ export async function create(input) {
   return roleRepo.insert(input);
 }
 
-export async function update(id, changes) {
+export async function update(id, changes, actor) {
   const role = await getById(id);
-    if (["super_admin", "admin"].includes(role.code) && actor.roleCode !== "super_admin") {
+  if (["super_admin", "admin"].includes(role.code) && actor.roleCode !== "super_admin") {
     throw ApiError.forbidden(`Only a Super Admin can change the ${role.name} role.`);
   }
 
@@ -47,9 +47,9 @@ export async function update(id, changes) {
   return roleRepo.update(id, changes);
 }
 
-export async function setStatus(id, status) {
+export async function setStatus(id, status, actor) {
   const role = await getById(id);
-    if (["super_admin", "admin"].includes(role.code) && actor.roleCode !== "super_admin") {
+  if (["super_admin", "admin"].includes(role.code) && actor.roleCode !== "super_admin") {
     throw ApiError.forbidden(`Only a Super Admin can change the ${role.name} role.`);
   }
   if (role.code === "super_admin" && status === 0) {
@@ -58,9 +58,9 @@ export async function setStatus(id, status) {
   return roleRepo.update(id, { status });
 }
 
-export async function remove(id) {
+export async function remove(id, actor) {
   const role = await getById(id);
-    if (["super_admin", "admin"].includes(role.code) && actor.roleCode !== "super_admin") {
+  if (["super_admin", "admin"].includes(role.code) && actor.roleCode !== "super_admin") {
     throw ApiError.forbidden(`Only a Super Admin can change the ${role.name} role.`);
   }
   if (role.isSystem) throw ApiError.badRequest(`${role.name} is a built-in role and cannot be deleted.`);

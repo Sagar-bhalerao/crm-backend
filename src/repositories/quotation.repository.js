@@ -1,5 +1,6 @@
 import { query, withTransaction } from "../config/database.js";
 import { parsePagination, parseSort } from "../utils/pagination.js";
+import { calculate, pct, priceItem } from "../utils/pricing.js";
 import { scopeClause } from "./lead.repository.js";
 
 
@@ -23,6 +24,10 @@ const toItem = (row) => ({
   rate: Number(row.rate), // offer price per unit
   gstPercent: numOrNull(row.gst_percent),
   gstAmount: Number(row.gst_amount || 0),
+  packageName: row.package_name,
+  itemDescription: row.item_description,
+  vatPercent: Number(row.vat_percent || 0),
+  vatAmount: Number(row.vat_amount || 0),
   totalDiscount: Number(row.total_discount || 0),
   amount: Number(row.amount), // before GST
   sortOrder: row.sort_order,
@@ -43,7 +48,8 @@ const toQuotation = (row) => ({
     ? Math.round(Number(row.subtotal) * Number(row.discount)) / 100
     : Number(row.discount),
   taxRate: Number(row.tax_rate),
-  taxAmount: Number(row.tax_amount),
+  taxAmount: Number(row.tax_amount), // GST only
+  vatAmount: Number(row.vat_amount || 0),
   total: Number(row.total),
   validUntil: row.valid_until,
   notes: row.notes,
@@ -160,50 +166,6 @@ export async function findCurrent(leadId) {
   return rows[0] ? findById(rows[0].id) : null;
 }
 
-const pct = (v) => Math.min(100, Math.max(0, Number(v) || 0));
-
-/**
- * One line, worked out the same way as the quotation builder, so the saved
- * figures match what the salesperson saw:
- *   offer price = base less both discounts added together (15% + 25% = 40%)
- *   billed qty  = quantity, or the minimum guarantee if that is higher
- *   amount      = offer price × billed qty, before GST
- */
-function priceItem(item) {
-  const base = Number(item.basePrice);
-  const discount = Math.min(100, pct(item.discountPercent) + pct(item.additionalDiscountPercent));
-  const offer = base * (1 - discount / 100);
-  const billedQty = Math.max(Number(item.quantity), Number(item.minimumGuarantee) || 0);
-  const amount = round(offer * billedQty);
-
-  return {
-    ...item,
-    description: [item.businessUnit, item.productName].filter(Boolean).join(" – "),
-    discountAmount: round(base - offer),
-    rate: round(offer),
-    qty: billedQty,
-    amount,
-    totalDiscount: round((base - offer) * billedQty),
-    gstAmount: round((amount * pct(item.gstPercent)) / 100),
-  };
-}
-
-/** Totals are worked out here, never trusted from the browser. GST is charged per line. */
-export function calculate(lines) {
-  const subtotal = round(lines.reduce((sum, l) => sum + l.amount, 0));
-  const taxAmount = round(lines.reduce((sum, l) => sum + l.gstAmount, 0));
-  return {
-    subtotal,
-    taxAmount,
-    total: round(subtotal + taxAmount),
-    // The single rate that gives the same GST, for screens and the proforma
-    // invoice, which still work with one rate per document
-    taxRate: subtotal > 0 ? round((taxAmount / subtotal) * 100) : 0,
-  };
-}
-
-export const round = (n) => Math.round(n * 100) / 100;
-
 /**
  * Creates the next version for a lead. Any earlier version that is still
  * open becomes "superseded", so only one is ever current.
@@ -237,11 +199,11 @@ export async function insertVersion(leadId, data, userId) {
     // Discounts now sit on each line, so the quotation-wide discount is always zero
     const { rows } = await client.query(
       `INSERT INTO quotations
-         (lead_id, quotation_code, version, subtotal, discount, discount_type, tax_rate, tax_amount, total,
+         (lead_id, quotation_code, version, subtotal, discount, discount_type, tax_rate, tax_amount, vat_amount, total,
           valid_until, notes, status, created_by)
-       VALUES ($1,$2,$3,$4,0,'rupees',$5,$6,$7,$8,$9,'draft',$10) RETURNING id`,
+       VALUES ($1,$2,$3,$4,0,'rupees',$5,$6,$7,$8,$9,$10,'draft',$11) RETURNING id`,
       [
-        leadId, code, version, totals.subtotal, totals.taxRate, totals.taxAmount, totals.total,
+        leadId, code, version, totals.subtotal, totals.taxRate, totals.taxAmount, totals.vatAmount, totals.total,
         data.validUntil, data.notes, userId,
       ]
     );
@@ -253,13 +215,15 @@ export async function insertVersion(leadId, data, userId) {
         `INSERT INTO quotation_items
            (quotation_id, sort_order, description, business_unit, product_name, sku,
             base_price, discount_percent, additional_discount_percent, discount_amount,
-            quantity, minimum_guarantee, qty, rate, gst_percent, gst_amount, total_discount, amount)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+            quantity, minimum_guarantee, qty, rate, gst_percent, gst_amount, total_discount, amount,
+            package_name, item_description, vat_percent, vat_amount)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
         [
           quotationId, index, line.description, line.businessUnit || null, line.productName, line.sku || null,
           line.basePrice, pct(line.discountPercent), pct(line.additionalDiscountPercent), line.discountAmount,
           line.quantity, line.minimumGuarantee || null, line.qty, line.rate, pct(line.gstPercent), line.gstAmount,
           line.totalDiscount, line.amount,
+          line.packageName || null, line.itemDescription || null, pct(line.vatPercent), line.vatAmount,
         ]
       );
     }

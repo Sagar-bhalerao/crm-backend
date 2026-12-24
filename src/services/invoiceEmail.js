@@ -26,7 +26,7 @@ export function buildInvoiceEmail(lead, invoice, context) {
   <table style="width: 100%; border-collapse: collapse; margin: 20px 0; font-size: 14px;">
     ${row("Invoice", `<strong>${escape(invoice.invoiceNumber)}</strong>`)}
     ${lead.eventDate ? row("Event date", date(lead.eventDate)) : ""}
-    ${row("Total", `${money(invoice.total)} (incl. GST)`)}
+    ${row("Total", `${money(invoice.total)} (incl. ${invoice.vatAmount > 0 ? "taxes" : "GST"})`)}
     ${row("Advance due now", `<strong style="font-size: 16px;">${money(invoice.advanceDue)}</strong>`)}
     ${row("Balance at the venue", money(invoice.balanceDue))}
   </table>

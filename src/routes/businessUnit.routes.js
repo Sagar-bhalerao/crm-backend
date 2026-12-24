@@ -12,18 +12,19 @@ export const businessUnitRoutes = Router();
 // The quotation builder needs this, so it goes with quotations, not settings
 businessUnitRoutes.get("/for-lead/:leadId", requirePermission("quotation.create"), validate({ params: leadIdParam }), businessUnitController.forLead);
 
-businessUnitRoutes.get("/", requirePermission("settings.view"), validate({ query: listBusinessUnitsSchema }), businessUnitController.list);
+// The rate card reads this too, to know if a location sells from the booking catalogue
+businessUnitRoutes.get("/", requirePermission("businessunit.view", "ratecard.view"), validate({ query: listBusinessUnitsSchema }), businessUnitController.list);
 
-businessUnitRoutes.get("/:id", requirePermission("settings.view"), validate({ params: businessUnitIdParam }), businessUnitController.getOne);
+businessUnitRoutes.get("/:id", requirePermission("businessunit.view"), validate({ params: businessUnitIdParam }), businessUnitController.getOne);
 
-businessUnitRoutes.get("/:id/pdf", requirePermission("settings.view"), validate({ params: businessUnitIdParam }), businessUnitController.downloadPdf);
+businessUnitRoutes.get("/:id/pdf", requirePermission("businessunit.view"), validate({ params: businessUnitIdParam }), businessUnitController.downloadPdf);
 
-businessUnitRoutes.post("/", requirePermission("settings.manage"), validate({ body: createBusinessUnitSchema }), businessUnitController.create);
+businessUnitRoutes.post("/", requirePermission("businessunit.manage"), validate({ body: createBusinessUnitSchema }), businessUnitController.create);
 
-businessUnitRoutes.put("/:id", requirePermission("settings.manage"), validate({ params: businessUnitIdParam, body: updateBusinessUnitSchema }), businessUnitController.update);
+businessUnitRoutes.put("/:id", requirePermission("businessunit.manage"), validate({ params: businessUnitIdParam, body: updateBusinessUnitSchema }), businessUnitController.update);
 
-businessUnitRoutes.patch("/:id/status", requirePermission("settings.manage"), validate({ params: businessUnitIdParam, body: businessUnitStatusSchema }), businessUnitController.setStatus);
+businessUnitRoutes.patch("/:id/status", requirePermission("businessunit.manage"), validate({ params: businessUnitIdParam, body: businessUnitStatusSchema }), businessUnitController.setStatus);
 
-businessUnitRoutes.post("/:id/pdf", requirePermission("settings.manage"), validate({ params: businessUnitIdParam }), businessUnitController.generatePdf);
+businessUnitRoutes.post("/:id/pdf", requirePermission("businessunit.manage"), validate({ params: businessUnitIdParam }), businessUnitController.generatePdf);
 
-businessUnitRoutes.delete("/:id", requirePermission("settings.manage"), validate({ params: businessUnitIdParam }), businessUnitController.remove);
+businessUnitRoutes.delete("/:id", requirePermission("businessunit.manage"), validate({ params: businessUnitIdParam }), businessUnitController.remove);

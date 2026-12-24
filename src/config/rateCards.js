@@ -11,5 +11,8 @@ export const RATE_UNITS = [
   { key: "flat", label: "Flat charge", hint: "One fixed amount." },
 ];
 
+// Brand codes whose quotations and proforma invoices can use packages
+export const PACKAGE_BRAND_CODES = ["DBI"];
+
 export const RATE_CATEGORY_KEYS = RATE_CATEGORIES.map((c) => c.key);
 export const RATE_UNIT_KEYS = RATE_UNITS.map((u) => u.key);

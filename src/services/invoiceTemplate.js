@@ -1,4 +1,5 @@
 import { amountInWords } from "../utils/amountInWords.js";
+import { hasVat, packageHeading } from "../utils/packageLines.js";
 
 /**
  * The proforma invoice page, laid out like Imagicaa's own PI: customer and
@@ -43,9 +44,11 @@ export function lineFigures(item, fallbackGst) {
   const gstPercent = Number(item.gstPercent ?? fallbackGst ?? 0);
   const gst = item.gstPercent != null ? Number(item.gstAmount) : round2((net * gstPercent) / 100);
   const cgst = round2(gst / 2);
+  const vat = Number(item.vatAmount || 0);
   return {
     qty, price, gross, discount: round2(gross - net), net, gstPercent,
-    cgst, sgst: round2(gst - cgst), igst: 0, total: round2(net + gst),
+    cgst, sgst: round2(gst - cgst), igst: 0,
+    vatPercent: Number(item.vatPercent || 0), vat, total: round2(net + gst + vat),
   };
 }
 
@@ -65,21 +68,25 @@ export function buildInvoiceHtml({ invoice, context, seller, stampDataUrl }) {
   const sum = (key) => round2(lines.reduce((s, l) => s + l.f[key], 0));
   const totals = {
     qty: sum("qty"), gross: sum("gross"), discount: sum("discount"), net: sum("net"),
-    cgst: sum("cgst"), sgst: sum("sgst"), igst: 0, total: sum("total"),
+    cgst: sum("cgst"), sgst: sum("sgst"), igst: 0, vat: sum("vat"), total: sum("total"),
   };
   // The saved total is what the customer is asked to pay; the lines add up to it
   const grandTotal = Number(invoice.total ?? totals.total);
+
+  // The VAT columns appear only on invoices that have VAT, so the others keep the usual layout
+  const withVat = hasVat(invoice.items);
 
   const rows = lines
     .map(({ item, f }, i) => {
       const name = escape(item.productName || item.description);
       const sac = item.sacCode ? ` [${escape(item.sacCode)}]` : "";
-      return `<tr>
+      const heading = packageHeading(invoice.items, i);
+      return `${heading ? `<tr class="group"><td class="l" colspan="${withVat ? 14 : 12}">${escape(heading)}</td></tr>` : ""}<tr>
         <td class="c">${i + 1}</td>
-        <td class="l">${name}${sac}</td>
+        <td class="l">${name}${sac}${item.itemDescription ? `<div class="desc">${escape(item.itemDescription)}</div>` : ""}</td>
         <td>${fig(f.qty)}</td><td>${fig(f.price)}</td><td>${fig(f.gross)}</td><td>${fig(f.discount)}</td>
         <td>${fig(f.net)}</td><td>${fig(f.gstPercent)}</td><td>${fig(f.cgst)}</td><td>${fig(f.sgst)}</td>
-        <td>${fig(f.igst)}</td><td>${fig(f.total)}</td>
+        <td>${fig(f.igst)}</td>${withVat ? `<td>${fig(f.vatPercent)}</td><td>${fig(f.vat)}</td>` : ""}<td>${fig(f.total)}</td>
       </tr>`;
     })
     .join("");
@@ -164,6 +171,9 @@ export function buildInvoiceHtml({ invoice, context, seller, stampDataUrl }) {
   .lines tbody tr { border-bottom: 1px solid #555; }
   .lines td.l { text-align: left; }
   .lines td.c { text-align: center; }
+  .lines .group td { background: #eef1f5; font-weight: 700; }
+  .lines .desc { color: #555; font-size: 8.6px; }
+  .lines tr { break-inside: avoid; }
   .lines tfoot td { background: #c9d1dc; border: 1px solid #555; font-weight: 600; }
 
   .words { font-weight: 700; margin: 14px 0 0; }
@@ -210,6 +220,7 @@ export function buildInvoiceHtml({ invoice, context, seller, stampDataUrl }) {
         <th style="width:26px">Sr.</th><th>Particulars [SAC]</th><th style="width:44px">Qty</th><th style="width:52px">Price</th>
         <th style="width:62px">Gross Amount</th><th style="width:56px">Discount</th><th style="width:60px">Net Amount</th>
         <th style="width:38px">GST %</th><th style="width:52px">CGST</th><th style="width:52px">SGST</th><th style="width:40px">IGST</th>
+        ${withVat ? `<th style="width:36px">VAT %</th><th style="width:48px">VAT</th>` : ""}
         <th style="width:64px">Total Amount</th>
       </tr>
     </thead>
@@ -219,7 +230,7 @@ export function buildInvoiceHtml({ invoice, context, seller, stampDataUrl }) {
         <td colspan="2" style="text-align:right">Total</td>
         <td>${fig(totals.qty)}</td><td></td><td>${fig(totals.gross)}</td><td>${fig(totals.discount)}</td>
         <td>${fig(totals.net)}</td><td></td><td>${fig(totals.cgst)}</td><td>${fig(totals.sgst)}</td>
-        <td>${fig(totals.igst)}</td><td>${fig(grandTotal)}</td>
+        <td>${fig(totals.igst)}</td>${withVat ? `<td></td><td>${fig(totals.vat)}</td>` : ""}<td>${fig(grandTotal)}</td>
       </tr>
     </tfoot>
   </table>

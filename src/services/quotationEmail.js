@@ -31,7 +31,7 @@ export function buildQuotationEmail(lead, quotation, context) {
     ${lead.guests ? `<tr><td style="padding: 8px 0; color: #6b7280;">Guests</td><td style="padding: 8px 0;">${lead.guests}</td></tr>` : ""}
     <tr>
       <td style="padding: 8px 0; color: #6b7280;">Total</td>
-      <td style="padding: 8px 0; font-size: 16px;"><strong>${money(quotation.total)}</strong> (incl. GST)</td>
+      <td style="padding: 8px 0; font-size: 16px;"><strong>${money(quotation.total)}</strong> (incl. ${quotation.vatAmount > 0 ? "taxes" : "GST"})</td>
     </tr>
     ${quotation.validUntil ? `<tr><td style="padding: 8px 0; color: #6b7280;">Valid until</td><td style="padding: 8px 0;">${date(quotation.validUntil)}</td></tr>` : ""}
   </table>

@@ -31,6 +31,12 @@ const itemSchema = z.object({
   quantity: z.coerce.number().positive("Enter a quantity."),
   minimumGuarantee: z.coerce.number().min(0).nullish(),
   gstPercent: z.coerce.number().min(0).max(100),
+  packageName: z.string().trim().max(150).nullish(),
+  itemDescription: z.string().trim().max(500, "Description is too long").nullish(),
+  vatPercent: z.coerce.number().min(0).max(100).default(0),
+}).refine((i) => !(i.gstPercent > 0 && i.vatPercent > 0), {
+  message: "An item has either GST or VAT, not both.",
+  path: ["vatPercent"],
 }).refine((i) => i.discountPercent + i.additionalDiscountPercent <= 100, {
   message: "The two discounts together can't be more than 100%.",
   path: ["additionalDiscountPercent"],
